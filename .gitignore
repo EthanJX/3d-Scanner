@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# 3D scanner: downloaded photos (not ours to redistribute) and generated files
+data/
+output/
