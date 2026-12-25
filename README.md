@@ -6,10 +6,10 @@ Turns two overlapping photos into a 3D point cloud, and works out how the camera
 
 ## Progress
 
-- [ ] Camera projection
-- [ ] Triangulation
+- [X] Camera projection
+- [X] Triangulation
 - [ ] RANSAC
-- [ ] Eight-point algorithm
+- [X] Eight-point algorithm
 - [ ] Camera pose recovery
 - [ ] Bundle adjustment error function
 - [ ] Reconstruct my own photos
