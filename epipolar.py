@@ -27,8 +27,18 @@ def normalise(rays):
     return rays @ T.T, T
 
 
-def eight_point(x1, x2, K):
-    """Find E from at least 8 matching pixels (N×2 from each photo)."""
+def clean_up(E):
+    """Give E the singular values 1, 1, 0, the pattern every true E has."""
+    U, _, Vt = np.linalg.svd(E)
+    return U @ np.diag([1.0, 1.0, 0.0]) @ Vt
+
+
+def eight_point(x1, x2, K, clean=True):
+    """Find E from at least 8 matching pixels (N×2 from each photo).
+
+    Noise breaks the pattern of a true E, and clean=True puts it back. RANSAC
+    uses clean=False while it is still comparing guesses.
+    """
     if len(x1) < 8:
         raise ValueError("the eight-point algorithm needs at least 8 matches")
 
@@ -47,7 +57,4 @@ def eight_point(x1, x2, K):
 
     # Undo the normalising: p2ᵀ E p1 is the same as x2ᵀ (T2ᵀ E T1) x1.
     E = T2.T @ E @ T1
-
-    # Clean up: a true E has two equal singular values and one that is 0.
-    U, _, Vt = np.linalg.svd(E)
-    return U @ np.diag([1.0, 1.0, 0.0]) @ Vt
+    return clean_up(E) if clean else E

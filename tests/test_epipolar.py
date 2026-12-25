@@ -39,3 +39,10 @@ def test_E_is_the_true_one(R, t):
 def test_too_few_matches_is_an_error():
     with pytest.raises(ValueError):
         eight_point(np.zeros((7, 2)), np.zeros((7, 2)), K)
+
+
+def test_noisy_E_is_cleaned_up():
+    X = make_points()
+    noise = np.random.default_rng(0).normal(0, 0.3, size=(100, 2))
+    E = eight_point(project(K, R1, t1, X) + noise, project(K, R2, t2, X), K)
+    np.testing.assert_allclose(np.linalg.svd(E)[1], [1, 1, 0], atol=1e-12)

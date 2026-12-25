@@ -35,3 +35,22 @@ def test_recovers_the_camera_with_30_percent_wrong_matches(R, t, seed):
     R_found, t_found, _ = recover_pose(E, x1[agree], x2[agree], K)
     np.testing.assert_allclose(R_found, R, atol=1e-8)
     np.testing.assert_allclose(t_found, t / np.linalg.norm(t), atol=1e-8)
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("R, t", CAMERAS)
+def test_copes_with_noise_as_well_as_wrong_matches(R, t, seed):
+    rng = np.random.default_rng(seed + 100)
+    X = make_points(500, seed=seed)
+    x1 = project(K, R1, t1, X) + rng.normal(0, 0.3, size=(500, 2))
+    x2 = project(K, R, t, X) + rng.normal(0, 0.3, size=(500, 2))
+    wrong = rng.choice(500, size=150, replace=False)
+    x2[wrong] = rng.uniform([0, 0], [WIDTH, HEIGHT], size=(150, 2))
+
+    E, agree = ransac(x1, x2, K, seed=seed)
+    assert np.delete(agree, wrong).mean() > 0.9  # kept nearly all correct matches
+    R_found, t_found, _ = recover_pose(E, x1[agree], x2[agree], K)
+    turn = np.degrees(np.arccos((np.trace(R_found @ R.T) - 1) / 2))
+    direction = np.degrees(np.arccos(t_found @ t / np.linalg.norm(t)))
+    assert turn < 1
+    assert direction < 5
