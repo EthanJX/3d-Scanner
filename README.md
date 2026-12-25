@@ -2,7 +2,7 @@
 
 Turns two overlapping photos into a 3D point cloud, and works out how the camera moved between them.
 
-**Status: in progress.** I'm building this with AI, one step at a time, testing each part and learning the maths behind it. The current work is on the `step-by-step` branch, and an earlier AI-generated draft is on `ai-draft`.
+**Status: in progress.** I'm building this with AI, one step at a time, testing each part and learning the maths behind it. The current work is on the `step-by-step` branch.
 
 ## Progress
 
