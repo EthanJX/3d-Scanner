@@ -1,4 +1,3 @@
-# 3d-Scanner
 # 3D Scanner
 
 Turns two overlapping photos into a 3D point cloud, and works out how the camera moved between them.
