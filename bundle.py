@@ -1,0 +1,64 @@
+"""Bundle adjustment: fine-tune the camera and all the 3D points together."""
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.sparse import lil_matrix
+from scipy.spatial.transform import Rotation
+
+from camera import project
+from pose import in_front
+
+
+def pixel_errors(X, x1, x2, K, R, t):
+    """How far each 3D point lands from where the photos saw it.
+
+    Returns N×4: across and down in photo 1, then across and down in photo 2.
+    """
+    miss1 = project(K, np.eye(3), np.zeros(3), X) - x1
+    miss2 = project(K, R, t, X) - x2
+    return np.hstack([miss1, miss2])
+
+
+def average_miss(errors):
+    """The RMS distance in pixels: square, take the mean, then square root."""
+    distances_squared = (errors.reshape(-1, 2) ** 2).sum(axis=1)
+    return np.sqrt(distances_squared.mean())
+
+
+def bundle_adjust(X, x1, x2, K, R, t):
+    """Move camera 2 and the points to shrink the errors. Returns R, t and X.
+
+    Camera 1 stays still and t keeps length 1. Otherwise the whole scene could
+    move or grow without changing the photos.
+
+    Drop any points behind a camera first (see in_front in pose.py). They come
+    from wrong matches, and the solver can't move them through the camera.
+    """
+    if not in_front(X, R, t).all():
+        raise ValueError("every point must be in front of both cameras")
+    n = len(X)
+
+    # SciPy wants one long list of numbers: 3 for the rotation (a rotation
+    # vector), 3 for t, then x, y, z for every point.
+    def pack(R, t, X):
+        return np.concatenate([Rotation.from_matrix(R).as_rotvec(), t, X.ravel()])
+
+    def unpack(numbers):
+        R = Rotation.from_rotvec(numbers[:3]).as_matrix()
+        t = numbers[3:6] / np.linalg.norm(numbers[3:6])
+        return R, t, numbers[6:].reshape(n, 3)
+
+    def errors(numbers):
+        R, t, X = unpack(numbers)
+        return pixel_errors(X, x1, x2, K, R, t).ravel()
+
+    # Tell SciPy which numbers affect which errors, so it can skip the rest:
+    # a point only affects its own 4 errors, and camera 2 only affects photo 2.
+    affects = lil_matrix((4 * n, 6 + 3 * n), dtype=int)
+    for i in range(n):
+        affects[4 * i:4 * i + 4, 6 + 3 * i:9 + 3 * i] = 1
+        affects[4 * i + 2:4 * i + 4, :6] = 1
+
+    result = least_squares(errors, pack(R, t, X), jac_sparsity=affects,
+                           x_scale="jac", max_nfev=50)
+    return unpack(result.x)
