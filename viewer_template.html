@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Scanner: castle point cloud</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; color: #e8e6e1;
+               font: 14px/1.5 system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  aside { position: fixed; top: 16px; left: 16px; max-width: calc(100vw - 64px); padding: 12px 16px;
+          background: rgba(21, 23, 26, .85); border: 1px solid #3a3d42; border-radius: 6px; pointer-events: none; }
+  dl { display: grid; grid-template-columns: auto auto; gap: 2px 16px; margin: 0; }
+  dt { color: #a9a69f; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  p { margin: 8px 0 0; color: #a9a69f; }
+  button { margin: 10px 8px 0 0; padding: 4px 12px; font: inherit; color: inherit; background: #2a2d32;
+           border: 1px solid #55595f; border-radius: 4px; cursor: pointer; pointer-events: auto; }
+  button:hover { background: #3a3d42; }
+  button:focus-visible { outline: 2px solid #6da7ec; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas aria-label="Rotatable 3D point cloud"></canvas>
+<aside><dl></dl><p>Drag to turn, scroll to zoom, double-click to reset.</p>
+<button id="castle">Castle</button><button id="scene">Whole scene</button></aside>
+<script>
+const data = __DATA__;
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const list = document.querySelector("dl");
+for (const [name, value] of data.stats) {
+  const dt = document.createElement("dt"), dd = document.createElement("dd");
+  dt.textContent = name; dd.textContent = value; list.append(dt, dd);
+}
+
+// Turn the view about the middle of the cloud. Medians ignore stray far points.
+const median = a => a.slice().sort((p, q) => p - q)[a.length >> 1];
+const castle = [0, 1, 2].map(i => median(data.points.map(p => p[i])));
+const home = { centre: castle, yaw: 0, pitch: 0, distance: Math.hypot(...castle) * 1.4 };
+// From above and to one side, turning about a point between castle and cameras.
+const wholeScene = { centre: castle.map((v, i) => (v + (data.cameras[0][0][i] + data.cameras[1][0][i]) / 2) / 2),
+                     yaw: 0.7, pitch: 0.6, distance: home.distance * 1.15 };
+let view = { ...home }, queued = false;
+const colours = data.colours.map(c => `rgb(${c})`);
+
+function toView([x, y, z]) {
+  x -= view.centre[0]; y -= view.centre[1]; z -= view.centre[2];
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
+  const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  [x, z] = [cy * x + sy * z, cy * z - sy * x];
+  [y, z] = [cp * y - sp * z, sp * y + cp * z];
+  return [x, y, z + view.distance];
+}
+
+function draw() {
+  queued = false;
+  const ratio = devicePixelRatio || 1, w = innerWidth, h = innerHeight;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+    canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const f = Math.min(w, h) * 1.1, near = home.distance * 0.02;
+  const screen = ([x, y, z]) => [w / 2 + f * x / z, h / 2 + f * y / z];
+
+  // Far points first, so that near ones cover them.
+  data.points.map((p, i) => [toView(p), i]).filter(([p]) => p[2] > near)
+    .sort((a, b) => b[0][2] - a[0][2])
+    .forEach(([p, i]) => {
+      const [sx, sy] = screen(p);
+      const size = Math.min(9, Math.max(2, 3.5 * home.distance / p[2]));
+      ctx.fillStyle = colours[i];
+      ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
+    });
+
+  ctx.lineWidth = 1.5; ctx.font = "13px system-ui, sans-serif";
+  data.cameras.forEach((camera, n) => {
+    const c = camera.map(toView);
+    if (c.some(p => p[2] <= near)) return;
+    const s = c.map(screen);
+    ctx.strokeStyle = ctx.fillStyle = ["#6da7ec", "#eb8a4f"][n];
+    ctx.beginPath();
+    for (const [a, b] of [[0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [2, 3], [3, 4], [4, 1]]) {
+      ctx.moveTo(...s[a]); ctx.lineTo(...s[b]);
+    }
+    ctx.stroke();
+    ctx.fillText(`Camera ${n + 1}`, s[4][0], s[4][1] + 16 + 16 * n);
+  });
+}
+const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
+
+canvas.addEventListener("pointerdown", e => canvas.setPointerCapture(e.pointerId));
+canvas.addEventListener("pointermove", e => {
+  if (!e.buttons) return;
+  view.yaw -= e.movementX * 0.006;
+  view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch + e.movementY * 0.006));
+  redraw();
+});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  view.distance = Math.max(home.distance * 0.1, Math.min(home.distance * 6,
+    view.distance * Math.exp(e.deltaY * 0.001)));
+  redraw();
+}, { passive: false });
+const show = target => { view = { ...target }; redraw(); };
+canvas.addEventListener("dblclick", () => show(home));
+document.querySelector("#castle").addEventListener("click", () => show(home));
+document.querySelector("#scene").addEventListener("click", () => show(wholeScene));
+addEventListener("resize", redraw);
+draw();
+</script>
+</body>
+</html>
