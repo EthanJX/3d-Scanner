@@ -1,6 +1,10 @@
+import json
+
 import cv2
 import numpy as np
+import pytest
 
+import photos
 from camera import project
 from photos import correct_lens, lens_settings, match_features, two_nearest
 
@@ -50,3 +54,21 @@ def test_correcting_the_lens_puts_a_bent_point_back():
     fixed = correct_lens(photo, K, k)[:, :, 0]
     rows, columns = np.nonzero(fixed > 128)
     assert abs(columns.mean() - u) < 1 and abs(rows.mean() - v) < 1
+
+
+def test_my_photos_must_match_the_checkerboard_photos(tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "MY_PHOTO_DIR", tmp_path)
+    monkeypatch.setattr(photos, "LENS_FILE", tmp_path / "lens.json")
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((30, 40, 3), np.uint8))
+    with pytest.raises(ValueError, match="calibrate.py"):  # no lens settings yet
+        photos.load_photo("a.png", mine=True)
+
+    lens = {"f": 35.0, "cx": 20.0, "cy": 15.0, "k": 0.01, "width": 40, "height": 30}
+    (tmp_path / "lens.json").write_text(json.dumps(lens))
+    assert photos.load_photo("a.png", mine=True).shape == (30, 40, 3)
+    K, k = lens_settings(mine=True)
+    assert K.tolist() == [[35, 0, 20], [0, 35, 15], [0, 0, 1]] and k == 0.01
+
+    (tmp_path / "lens.json").write_text(json.dumps(lens | {"width": 30, "height": 40}))
+    with pytest.raises(ValueError, match="same way"):  # phone held upright instead
+        photos.load_photo("a.png", mine=True)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>3D Scanner: castle point cloud</title>
+<title>3D Scanner: point cloud</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; color: #e8e6e1;
                font: 14px/1.5 system-ui, sans-serif; }
@@ -24,7 +24,7 @@
 <body>
 <canvas aria-label="Rotatable 3D point cloud"></canvas>
 <aside><dl></dl><p>Drag to turn, scroll to zoom, double-click to reset.</p>
-<button id="castle">Castle</button><button id="scene">Whole scene</button></aside>
+<button id="front">Front</button><button id="scene">Whole scene</button></aside>
 <script>
 const data = __DATA__;
 const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
@@ -105,7 +105,7 @@ canvas.addEventListener("wheel", e => {
 }, { passive: false });
 const show = target => { view = { ...target }; redraw(); };
 canvas.addEventListener("dblclick", () => show(home));
-document.querySelector("#castle").addEventListener("click", () => show(home));
+document.querySelector("#front").addEventListener("click", () => show(home));
 document.querySelector("#scene").addEventListener("click", () => show(wholeScene));
 addEventListener("resize", redraw);
 draw();

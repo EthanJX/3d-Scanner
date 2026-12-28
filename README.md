@@ -34,7 +34,7 @@ I ran it on every neighbouring pair of the [Sceaux Castle photos](https://github
 - COLMAP is a very good estimate, not the exact truth.
 - The lens settings (zoom and distortion) also come from COLMAP, so the comparison isn't fully independent.
 - Two photos can't show real size, so only the direction of the camera's movement is compared.
-- It only works on the castle photos for now, because other cameras need their own lens settings.
+- My own photos have no COLMAP answer to compare with, so they only get an average miss.
 
 ## Run it
 
@@ -57,6 +57,16 @@ git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sc
 
 To use another pair, add the names: `python viewer.py 100_7104.JPG 100_7105.JPG`
 
+### Use your own photos
+
+I'm setting this up for my iPhone 18 Pro's main camera. The calibration code is tested on simulated photos, and calibrating the phone itself is my next step.
+
+1. Run `python calibrate.py --board`, then print `output/checkerboard.pdf` and tape it to something flat.
+2. Take 15 to 20 photos of the board from different angles, and put them in `data/my_photos/checkerboard`.
+3. With the same camera settings, photograph your object, stepping sideways between shots. Put those in `data/my_photos/object`.
+4. Run `python calibrate.py` to work out the lens settings.
+5. Run `python reconstruct.py --mine --all` to compare the pairs, then `python viewer.py --mine IMG_1.JPG IMG_2.JPG` with the best one.
+
 ## How it works
 
 | Step | File |
@@ -68,6 +78,7 @@ To use another pair, add the names: `python viewer.py 100_7104.JPG 100_7105.JPG`
 | 5. Fine-tune everything with bundle adjustment (SciPy's solver) | `bundle.py` |
 | 6. Compare with COLMAP | `reconstruct.py` |
 | 7. Show the result in a browser | `viewer.py` |
+| For your own photos: work out the lens settings (OpenCV) | `calibrate.py` |
 
 The matching and geometry are written in this project instead of calling OpenCV's versions. `camera.py` and `scene.py` make a scene with known answers, which most of the tests check against.
 
@@ -81,6 +92,8 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [X] Bundle adjustment error function
 - [X] Reconstruct the castle from two photos
 - [X] 3D viewer
+- [X] Checkerboard calibration
+- [ ] Calibrate my iPhone 18 Pro
 - [ ] Reconstruct my own photos
 
 ## Built with

@@ -2,6 +2,7 @@
 
     python viewer.py                             # the first two photos
     python viewer.py 100_7104.JPG 100_7105.JPG   # another pair
+    python viewer.py --mine IMG_1.JPG IMG_2.JPG  # two of my own photos
 """
 
 import json
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from photos import correct_lens, lens_settings, load_photo
+from photos import choose_photos, correct_lens, lens_settings, load_photo, photo_parser
 from reconstruct import reconstruct
 
 HERE = Path(__file__).parent
@@ -43,13 +44,13 @@ def make_page(X, colours, cameras, numbers):
 
 
 def main():
-    names = sys.argv[1:] or ["100_7100.JPG", "100_7101.JPG"]
-    if len(names) != 2:
-        sys.exit("Give two photo names, such as: python viewer.py 100_7100.JPG 100_7101.JPG")
-    r = reconstruct(*names)
+    parser = photo_parser("Make a web page showing the 3D points and both cameras.")
+    args = parser.parse_args()
+    names = choose_photos(parser, args)
+    r = reconstruct(*names, mine=args.mine)
 
-    K, k = lens_settings()
-    photo = correct_lens(load_photo(names[0]), K, k)
+    K, k = lens_settings(args.mine)
+    photo = correct_lens(load_photo(names[0], args.mine), K, k)
     height, width = photo.shape[:2]
     cameras = [camera_outline(K, np.eye(3), np.zeros(3), width, height),
                camera_outline(K, r["R"], r["t"], width, height)]
@@ -57,9 +58,10 @@ def main():
         ["Photos", " and ".join(names)],
         ["3D points", f"{len(r['X']):,}"],
         ["Average miss", f"{r['miss']:.2f} pixels"],
-        ["Rotation error vs COLMAP", f"{r['rotation']:.2f}°"],
-        ["Direction error vs COLMAP", f"{r['direction']:.2f}°"],
     ]
+    if not args.mine:
+        numbers += [["Rotation error vs COLMAP", f"{r['rotation']:.2f}°"],
+                    ["Direction error vs COLMAP", f"{r['direction']:.2f}°"]]
 
     path = HERE / "output" / "viewer.html"
     path.parent.mkdir(exist_ok=True)
@@ -69,4 +71,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as problem:
+        sys.exit(str(problem))

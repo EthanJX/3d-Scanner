@@ -1,8 +1,12 @@
 """Load real photos, correct the lens, and match points between them.
 
-Run `python photos.py` to match two castle photos and draw the result.
+    python photos.py                                # match two castle photos
+    python photos.py --mine IMG_0001.JPG IMG_0002.JPG   # match two of your own
+
+Your own photos go in data/my_photos/object. Run calibrate.py first.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -10,23 +14,43 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from calibrate import LENS_FILE, MY_PHOTOS, list_photos
 from ransac import ransac
 
 HERE = Path(__file__).parent
 PHOTO_DIR = HERE / "data" / "sceaux" / "images"
 COLMAP_FILE = HERE / "reference" / "sceaux_colmap.json"
+MY_PHOTO_DIR = MY_PHOTOS / "object"
 
 
-def load_photo(name):
-    """Read one of the castle photos."""
-    photo = cv2.imread(str(PHOTO_DIR / name))
+def load_photo(name, mine=False):
+    """Read one of the castle photos, or one of my own."""
+    path = (MY_PHOTO_DIR if mine else PHOTO_DIR) / name
+    photo = cv2.imread(str(path)) if path.exists() else None
     if photo is None:
-        raise FileNotFoundError(f"could not read {PHOTO_DIR / name}")
+        raise ValueError(f"Could not read {path}")
+    if mine:
+        lens = my_lens()
+        height, width = photo.shape[:2]
+        if (width, height) != (lens["width"], lens["height"]):
+            raise ValueError(f"{name} is {width}×{height}, but the checkerboard photos were "
+                             f"{lens['width']}×{lens['height']}. Both sets need the same camera "
+                             "settings, with the phone held the same way.")
     return photo
 
 
-def lens_settings():
-    """Return K and the lens curve k, as worked out by COLMAP."""
+def my_lens():
+    """The lens settings that calibrate.py saved."""
+    if not LENS_FILE.exists():
+        raise ValueError("No lens settings yet. Run this first: python calibrate.py")
+    return json.loads(LENS_FILE.read_text())
+
+
+def lens_settings(mine=False):
+    """Return K and the lens curve k: COLMAP's for the castle, or my phone's."""
+    if mine:
+        lens = my_lens()
+        return np.array([[lens["f"], 0, lens["cx"]], [0, lens["f"], lens["cy"]], [0, 0, 1]]), lens["k"]
     camera = json.loads(COLMAP_FILE.read_text())["camera"]
     f = camera["f"]
     # COLMAP calls the middle of the first pixel 0.5 and OpenCV calls it 0.
@@ -39,14 +63,14 @@ def correct_lens(photo, K, k):
     return cv2.undistort(photo, K, np.array([k, 0.0, 0.0, 0.0]))
 
 
-def find_features(photo):
-    """Find distinctive spots with SIFT.
+def find_features(photo, most=60_000):
+    """Find up to `most` distinctive spots with SIFT, keeping the strongest.
 
     Returns their pixels (N×2) and descriptors (N×128). A descriptor is a list
     of numbers describing what the photo looks like around that spot.
     """
     grey = cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY)
-    spots, descriptors = cv2.SIFT_create().detectAndCompute(grey, None)
+    spots, descriptors = cv2.SIFT_create(nfeatures=most).detectAndCompute(grey, None)
     return np.array([spot.pt for spot in spots]), descriptors
 
 
@@ -103,12 +127,34 @@ def draw_matches(photo1, photo2, x1, x2, path, count=100):
     cv2.imwrite(str(path), cv2.resize(canvas, None, fx=0.35, fy=0.35, interpolation=cv2.INTER_AREA))
 
 
+def choose_photos(parser, args):
+    """The two photos named on the command line, or the first two there are."""
+    if len(args.photos) not in (0, 2):
+        parser.error("give exactly two photo names")
+    if args.photos:
+        return args.photos
+    folder = MY_PHOTO_DIR if args.mine else PHOTO_DIR
+    names = list_photos(folder)
+    if len(names) < 2:
+        raise ValueError(f"Need at least two JPG or PNG photos in {folder}")
+    return names[:2]
+
+
+def photo_parser(description):
+    """The command line options that photos.py, reconstruct.py and viewer.py share."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("photos", nargs="*", help="two photo names")
+    parser.add_argument("--mine", action="store_true",
+                        help="use my own photos, from data/my_photos/object")
+    return parser
+
+
 def main():
-    names = sys.argv[1:] or ["100_7100.JPG", "100_7101.JPG"]
-    if len(names) != 2:
-        sys.exit("Give two photo names, such as: python photos.py 100_7100.JPG 100_7101.JPG")
-    K, k = lens_settings()
-    photo1, photo2 = (correct_lens(load_photo(name), K, k) for name in names)
+    parser = photo_parser("Match two photos and draw the matches.")
+    args = parser.parse_args()
+    names = choose_photos(parser, args)
+    K, k = lens_settings(args.mine)
+    photo1, photo2 = (correct_lens(load_photo(name, args.mine), K, k) for name in names)
 
     x1, d1 = find_features(photo1)
     x2, d2 = find_features(photo2)
@@ -124,4 +170,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as problem:
+        sys.exit(str(problem))
