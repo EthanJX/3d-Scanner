@@ -6,7 +6,9 @@ from scipy.sparse import lil_matrix
 from scipy.spatial.transform import Rotation
 
 from camera import project
-from pose import in_front
+from epipolar import essential
+from pose import in_front, triangulate
+from ransac import line_distances
 
 
 def pixel_errors(X, x1, x2, K, R, t):
@@ -62,3 +64,24 @@ def bundle_adjust(X, x1, x2, K, R, t):
     result = least_squares(errors, pack(R, t, X), jac_sparsity=affects,
                            x_scale="jac", max_nfev=50)
     return unpack(result.x)
+
+
+def refine(x1, x2, K, R, t, agree, threshold=1.0):
+    """Bundle adjust, choose the matches again, and repeat while more agree.
+
+    RANSAC chose the matches using a rough camera, so it threw away some good
+    ones. The adjusted camera is a better judge. x1 and x2 are all the matches,
+    and agree marks the ones RANSAC kept.
+
+    Returns R, t, the 3D points, and which match each point came from.
+    """
+    while True:
+        used = np.flatnonzero(agree)
+        X = triangulate(x1[used], x2[used], K, R, t)
+        ok = in_front(X, R, t)
+        used = used[ok]
+        R, t, X = bundle_adjust(X[ok], x1[used], x2[used], K, R, t)
+        agree_now = line_distances(essential(R, t), x1, x2, K) < threshold
+        if agree_now.sum() <= agree.sum():
+            return R, t, X, used
+        agree = agree_now

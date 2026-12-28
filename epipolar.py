@@ -33,6 +33,12 @@ def clean_up(E):
     return U @ np.diag([1.0, 1.0, 0.0]) @ Vt
 
 
+def essential(R, t):
+    """Build E from a known camera: E = [t]ₓ R, with t scaled to length 1."""
+    tx, ty, tz = t / np.linalg.norm(t)
+    return np.array([[0, -tz, ty], [tz, 0, -tx], [-ty, tx, 0]]) @ R
+
+
 def eight_point(x1, x2, K, clean=True):
     """Find E from at least 8 matching pixels (N×2 from each photo).
 

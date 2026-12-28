@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
-from bundle import average_miss, bundle_adjust, pixel_errors
+from bundle import average_miss, bundle_adjust, pixel_errors, refine
 from camera import project
+from epipolar import eight_point
 from pose import in_front, recover_pose
 from ransac import ransac
 from scene import HEIGHT, K, R1, WIDTH, make_points, t1
@@ -59,3 +60,18 @@ def test_points_behind_the_camera_are_refused():
     X[0, 2] = -5
     with pytest.raises(ValueError):
         bundle_adjust(X, x1, x2, K, R, t)
+
+
+def test_refine_brings_back_good_matches_that_were_left_out():
+    R, t = CAMERAS[1]
+    x1, x2 = noisy_views(R, t, seed=0)
+    agree = np.zeros(500, dtype=bool)
+    agree[150:190] = True  # start with only 40 of the 350 correct matches
+    E = eight_point(x1[agree], x2[agree], K)
+    R0, t0, _ = recover_pose(E, x1[agree], x2[agree], K)
+
+    R_new, t_new, X, used = refine(x1, x2, K, R0, t0, agree)
+    assert len(X) == len(used)
+    assert (used >= 150).sum() > 0.9 * 350
+    assert np.degrees(np.arccos((np.trace(R_new @ R.T) - 1) / 2)) < 0.5
+    assert np.degrees(np.arccos(t_new @ t / np.linalg.norm(t))) < 2
