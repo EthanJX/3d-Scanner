@@ -15,8 +15,8 @@ import numpy as np
 
 from bundle import average_miss, pixel_errors, refine
 from calibrate import list_photos
-from photos import (COLMAP_FILE, MY_PHOTO_DIR, PHOTO_DIR, choose_photos, correct_lens,
-                    find_features, lens_settings, load_photo, match_features, photo_parser)
+from photos import (COLMAP_FILE, MY_PHOTO_DIR, PHOTO_DIR, choose_photos, lens_settings,
+                    load_and_find, match_features, photo_parser)
 from pose import recover_pose
 from ransac import ransac
 
@@ -56,12 +56,9 @@ def reconstruct(name1, name2, mine=False):
 
     There's no COLMAP answer for my own photos, so those have no errors.
     """
-    K, k = lens_settings(mine)
-    photo1 = correct_lens(load_photo(name1, mine), K, k)
-    photo2 = correct_lens(load_photo(name2, mine), K, k)
-
-    x1, d1 = find_features(photo1)
-    x2, d2 = find_features(photo2)
+    K, _ = lens_settings(mine)
+    _, x1, d1 = load_and_find(name1, mine)
+    _, x2, d2 = load_and_find(name2, mine)
     i1, i2 = match_features(d1, d2)
     x1, x2 = x1[i1], x2[i2]
     too_few = ValueError(f"{name1} and {name2} have too few matches. Choose two photos "

@@ -61,8 +61,11 @@ def bundle_adjust(X, x1, x2, K, R, t):
         affects[4 * i:4 * i + 4, 6 + 3 * i:9 + 3 * i] = 1
         affects[4 * i + 2:4 * i + 4, :6] = 1
 
+    # Squaring makes one big miss count more than hundreds of small ones, so a
+    # few wrong matches could drag the camera away. "soft_l1" squares misses
+    # under about a pixel, but counts bigger ones by their plain size.
     result = least_squares(errors, pack(R, t, X), jac_sparsity=affects,
-                           x_scale="jac", max_nfev=50)
+                           x_scale="jac", loss="soft_l1", max_nfev=50)
     return unpack(result.x)
 
 
@@ -73,14 +76,23 @@ def refine(x1, x2, K, R, t, agree, threshold=1.0):
     ones. The adjusted camera is a better judge. x1 and x2 are all the matches,
     and agree marks the ones RANSAC kept.
 
+    It also let in a few wrong ones, which can pull the camera off. No 3D point
+    fits those in both photos, so any that still miss by over 4 pixels after
+    adjusting are dropped, and the rest are adjusted again.
+
     Returns R, t, the 3D points, and which match each point came from.
     """
     while True:
         used = np.flatnonzero(agree)
         X = triangulate(x1[used], x2[used], K, R, t)
         ok = in_front(X, R, t)
-        used = used[ok]
-        R, t, X = bundle_adjust(X[ok], x1[used], x2[used], K, R, t)
+        while True:
+            used = used[ok]
+            R, t, X = bundle_adjust(X[ok], x1[used], x2[used], K, R, t)
+            miss = np.abs(pixel_errors(X, x1[used], x2[used], K, R, t)).max(axis=1)
+            ok = in_front(X, R, t) & (miss < 4 * threshold)
+            if ok.all():
+                break
         agree_now = line_distances(essential(R, t), x1, x2, K) < threshold
         if agree_now.sum() <= agree.sum():
             return R, t, X, used

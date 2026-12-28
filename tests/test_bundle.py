@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from bundle import average_miss, bundle_adjust, pixel_errors, refine
 from camera import project
@@ -73,5 +74,22 @@ def test_refine_brings_back_good_matches_that_were_left_out():
     R_new, t_new, X, used = refine(x1, x2, K, R0, t0, agree)
     assert len(X) == len(used)
     assert (used >= 150).sum() > 0.9 * 350
+    assert np.degrees(np.arccos((np.trace(R_new @ R.T) - 1) / 2)) < 0.5
+    assert np.degrees(np.arccos(t_new @ t / np.linalg.norm(t))) < 2
+
+
+@pytest.mark.parametrize("R, t", CAMERAS)
+def test_refine_drops_wrong_matches_that_were_let_in(R, t):
+    x1, x2 = noisy_views(R, t, seed=0)
+    agree = np.ones(500, dtype=bool)
+    agree[10:150] = False  # all 350 correct matches, and 10 wrong ones
+    # Start with the camera turned the wrong way a little, as RANSAC's would be.
+    R0 = Rotation.from_euler("xy", [1.5, -1.5], degrees=True).as_matrix() @ R
+    R_new, t_new, X, used = refine(x1, x2, K, R0, t / np.linalg.norm(t), agree)
+
+    assert in_front(X, R_new, t_new).all()
+    errors = pixel_errors(X, x1[used], x2[used], K, R_new, t_new)
+    assert np.abs(errors).max() < 4
+    assert (used >= 150).sum() > 0.95 * 350
     assert np.degrees(np.arccos((np.trace(R_new @ R.T) - 1) / 2)) < 0.5
     assert np.degrees(np.arccos(t_new @ t / np.linalg.norm(t))) < 2

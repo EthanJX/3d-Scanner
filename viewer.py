@@ -49,8 +49,8 @@ def main():
     names = choose_photos(parser, args)
     r = reconstruct(*names, mine=args.mine)
 
-    K, k = lens_settings(args.mine)
-    photo = correct_lens(load_photo(names[0], args.mine), K, k)
+    K, curve = lens_settings(args.mine)
+    photo = correct_lens(load_photo(names[0], args.mine), K, curve)
     height, width = photo.shape[:2]
     cameras = [camera_outline(K, np.eye(3), np.zeros(3), width, height),
                camera_outline(K, r["R"], r["t"], width, height)]

@@ -47,20 +47,24 @@ def my_lens():
 
 
 def lens_settings(mine=False):
-    """Return K and the lens curve k: COLMAP's for the castle, or my phone's."""
+    """Return K and the lens curve (three numbers).
+
+    They come from COLMAP for the castle, and from calibrate.py for my phone.
+    """
     if mine:
         lens = my_lens()
-        return np.array([[lens["f"], 0, lens["cx"]], [0, lens["f"], lens["cy"]], [0, 0, 1]]), lens["k"]
+        return np.array([[lens["f"], 0, lens["cx"]], [0, lens["f"], lens["cy"]], [0, 0, 1]]), lens["curve"]
     camera = json.loads(COLMAP_FILE.read_text())["camera"]
     f = camera["f"]
     # COLMAP calls the middle of the first pixel 0.5 and OpenCV calls it 0.
     cx, cy = camera["cx"] - 0.5, camera["cy"] - 0.5
-    return np.array([[f, 0, cx], [0, f, cy], [0, 0, 1]]), camera["k"]
+    return np.array([[f, 0, cx], [0, f, cy], [0, 0, 1]]), [camera["k"], 0.0, 0.0]
 
 
-def correct_lens(photo, K, k):
+def correct_lens(photo, K, curve):
     """Straighten the photo, as if taken by a perfect camera with matrix K."""
-    return cv2.undistort(photo, K, np.array([k, 0.0, 0.0, 0.0]))
+    k1, k2, k3 = curve
+    return cv2.undistort(photo, K, np.array([k1, k2, 0.0, 0.0, k3]))
 
 
 def find_features(photo, most=60_000):
@@ -72,6 +76,20 @@ def find_features(photo, most=60_000):
     grey = cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY)
     spots, descriptors = cv2.SIFT_create(nfeatures=most).detectAndCompute(grey, None)
     return np.array([spot.pt for spot in spots]), descriptors
+
+
+def load_and_find(name, mine=False):
+    """Load a photo, correct its lens and find its features.
+
+    Returns the corrected photo, the features' pixels and their descriptors.
+    """
+    K, curve = lens_settings(mine)
+    photo = correct_lens(load_photo(name, mine), K, curve)
+    x, descriptors = find_features(photo)
+    if mine:  # leave out the edges, where the lens curve wasn't measured
+        measured = np.linalg.norm(x - K[:2, 2], axis=1) < my_lens()["reach"]
+        x, descriptors = x[measured], descriptors[measured]
+    return photo, x, descriptors
 
 
 def two_nearest(d1, d2, block=1000):
@@ -153,11 +171,9 @@ def main():
     parser = photo_parser("Match two photos and draw the matches.")
     args = parser.parse_args()
     names = choose_photos(parser, args)
-    K, k = lens_settings(args.mine)
-    photo1, photo2 = (correct_lens(load_photo(name, args.mine), K, k) for name in names)
-
-    x1, d1 = find_features(photo1)
-    x2, d2 = find_features(photo2)
+    K, _ = lens_settings(args.mine)
+    photo1, x1, d1 = load_and_find(names[0], args.mine)
+    photo2, x2, d2 = load_and_find(names[1], args.mine)
     print(f"Features: {len(x1)} and {len(x2)}")
     i1, i2 = match_features(d1, d2)
     x1, x2 = x1[i1], x2[i2]

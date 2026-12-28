@@ -42,7 +42,8 @@ def test_repeated_things_are_not_matched():
 
 
 def test_correcting_the_lens_puts_a_bent_point_back():
-    K, k = lens_settings()
+    K, curve = lens_settings()
+    k = curve[0]  # the castle's camera only uses the first number
     point = np.array([[0.35, 0.25, 1.0]])
     u, v = project(K, np.eye(3), np.zeros(3), point)[0]  # where it should be
     bend = 1 + k * (0.35**2 + 0.25**2)
@@ -51,7 +52,7 @@ def test_correcting_the_lens_puts_a_bent_point_back():
 
     photo = np.zeros((2128, 2832, 3), np.uint8)
     cv2.circle(photo, np.round(bent).astype(int).tolist(), 12, (255, 255, 255), -1)
-    fixed = correct_lens(photo, K, k)[:, :, 0]
+    fixed = correct_lens(photo, K, curve)[:, :, 0]
     rows, columns = np.nonzero(fixed > 128)
     assert abs(columns.mean() - u) < 1 and abs(rows.mean() - v) < 1
 
@@ -63,12 +64,25 @@ def test_my_photos_must_match_the_checkerboard_photos(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="calibrate.py"):  # no lens settings yet
         photos.load_photo("a.png", mine=True)
 
-    lens = {"f": 35.0, "cx": 20.0, "cy": 15.0, "k": 0.01, "width": 40, "height": 30}
+    lens = {"f": 35.0, "cx": 20.0, "cy": 15.0, "curve": [0.01, 0.0, 0.0], "width": 40, "height": 30}
     (tmp_path / "lens.json").write_text(json.dumps(lens))
     assert photos.load_photo("a.png", mine=True).shape == (30, 40, 3)
-    K, k = lens_settings(mine=True)
-    assert K.tolist() == [[35, 0, 20], [0, 35, 15], [0, 0, 1]] and k == 0.01
+    K, curve = lens_settings(mine=True)
+    assert K.tolist() == [[35, 0, 20], [0, 35, 15], [0, 0, 1]] and curve == [0.01, 0.0, 0.0]
 
     (tmp_path / "lens.json").write_text(json.dumps(lens | {"width": 30, "height": 40}))
     with pytest.raises(ValueError, match="same way"):  # phone held upright instead
         photos.load_photo("a.png", mine=True)
+
+
+def test_unmeasured_edges_of_my_photos_are_ignored(tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "MY_PHOTO_DIR", tmp_path)
+    monkeypatch.setattr(photos, "LENS_FILE", tmp_path / "lens.json")
+    blobs = np.random.default_rng(0).integers(0, 256, size=(30, 40, 3), dtype=np.uint8)
+    cv2.imwrite(str(tmp_path / "a.png"), cv2.resize(blobs, (400, 300), interpolation=cv2.INTER_CUBIC))
+    lens = {"f": 350.0, "cx": 200.0, "cy": 150.0, "curve": [0.0, 0.0, 0.0],
+            "width": 400, "height": 300, "reach": 100.0}
+    (tmp_path / "lens.json").write_text(json.dumps(lens))
+    _, x, descriptors = photos.load_and_find("a.png", mine=True)
+    assert len(x) == len(descriptors) > 20
+    assert np.linalg.norm(x - [200, 150], axis=1).max() < 100

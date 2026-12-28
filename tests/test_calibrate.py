@@ -3,10 +3,11 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from calibrate import CORNERS, calibrate, coverage, draw_board, find_corners, list_photos
+from calibrate import CORNERS, calibrate, draw_board, find_corners, how_far_out, list_photos
 
 WIDTH, HEIGHT = 1200, 900
-F, CX, CY, CURVE = 850.0, 610.0, 440.0, -0.08  # the lens we pretend to have
+F, CX, CY = 850.0, 610.0, 440.0  # the lens we pretend to have
+CURVE = [0.2, -0.6, 0.4]         # bends one way in the middle and back at the edges
 
 
 def photograph_board(turn, position):
@@ -22,7 +23,7 @@ def photograph_board(turn, position):
     # For each pixel of the bent photo, find where to read the board from.
     v, u = np.mgrid[:HEIGHT, :WIDTH].astype(np.float32)
     pixels = np.dstack([u, v]).reshape(-1, 1, 2)
-    rays = cv2.undistortPoints(pixels, K, np.array([CURVE, 0, 0, 0])).reshape(-1, 2)
+    rays = cv2.undistortPoints(pixels, K, np.array([CURVE[0], CURVE[1], 0, 0, CURVE[2]])).reshape(-1, 2)
     straight = np.column_stack([rays, np.ones(len(rays))]) @ K.T
     source = straight @ np.linalg.inv(H).T
     source = (source[:, :2] / source[:, 2:]).astype(np.float32).reshape(HEIGHT, WIDTH, 2)
@@ -56,7 +57,11 @@ def test_recovers_a_known_lens(board_photos):
     assert lens["f"] == pytest.approx(F, rel=0.003)
     assert lens["cx"] == pytest.approx(CX, abs=2)
     assert lens["cy"] == pytest.approx(CY, abs=2)
-    assert lens["k"] == pytest.approx(CURVE, abs=0.005)
+    # Different curve numbers can describe the same bend, so compare the bend
+    # itself: how far a point moves, out to the edge of where the boards were.
+    r = np.linspace(0, 0.6, 30)
+    powers = np.array([r**3, r**5, r**7])
+    assert np.abs(F * (np.array(lens["curve"]) - CURVE) @ powers).max() < 1
     assert lens["miss"] < 0.3
     assert 0 < lens["f_uncertainty"] < 5
 
@@ -74,5 +79,17 @@ def test_heic_photos_get_a_helpful_message(tmp_path):
         list_photos(tmp_path)
 
 
-def test_coverage():
-    assert coverage([np.array([[1, 1], [2, 2]])], 800, 600) == pytest.approx(1 / 48)
+def test_how_far_out_the_boards_reached():
+    views = [np.array([[100.0, 100.0], [103.0, 104.0]]), np.array([[100.0, 90.0]])]
+    assert how_far_out(views, {"cx": 100.0, "cy": 100.0}) == pytest.approx(10)
+
+
+def test_finds_the_board_on_a_screen_photographed_up_close():
+    # Black gaps between a screen's dots, about as wide as in real photos.
+    photo = cv2.resize(photograph_board(*POSES[7]), None, fx=3, fy=3)
+    clean = find_corners(photo)
+    photo[::6] //= 3
+    photo[:, ::6] //= 3
+    corners = find_corners(photo)
+    assert corners is not None
+    assert np.linalg.norm(corners - clean, axis=1).max() < 1.5

@@ -63,15 +63,33 @@ def save_board(folder):
 def find_corners(photo):
     """Find the board's 54 inside corners (54×2 pixels), or None if it isn't there."""
     grey = cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY)
-    found, corners = cv2.findChessboardCornersSB(grey, CORNERS, flags=cv2.CALIB_CB_NORMALIZE_IMAGE)
-    return corners.reshape(-1, 2) if found else None
+    # Look in a small copy first. At full size, the dots that make up a screen
+    # or a print can hide the board.
+    shrink = max(1, grey.shape[1] / 1000)
+    small = cv2.resize(grey, None, fx=1 / shrink, fy=1 / shrink, interpolation=cv2.INTER_AREA)
+    found, corners = cv2.findChessboardCornersSB(small, CORNERS, flags=cv2.CALIB_CB_NORMALIZE_IMAGE)
+    if not found:  # a second method, which copes better with some angles
+        found, corners = cv2.findChessboardCorners(small, CORNERS)
+    if not found:
+        return None
+    size_ratio = np.array(grey.shape[::-1]) / small.shape[::-1]
+    corners = (corners.reshape(-1, 2) + 0.5) * size_ratio - 0.5
+
+    # Then pin each corner down in the full-size photo, smoothed a little.
+    smooth = cv2.GaussianBlur(grey, (0, 0), max(0.5, shrink / 2))
+    gaps = np.linalg.norm(np.diff(corners.reshape(CORNERS[1], CORNERS[0], 2), axis=1), axis=2)
+    window = int(np.clip(gaps.min() / 4, 3, 15))
+    stop = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 100, 0.001)
+    corners = cv2.cornerSubPix(smooth, corners.astype(np.float32).reshape(-1, 1, 2),
+                               (window, window), (-1, -1), stop)
+    return corners.reshape(-1, 2)
 
 
 def solve_lens(views, width, height):
     """Work out the lens settings from the corners seen in each photo.
 
     We know the real board is a flat, even grid. OpenCV looks for the zoom f,
-    the image centre (cx, cy), the lens curve k and a board position for every
+    the image centre (cx, cy), the lens curve and a board position for every
     photo that together put the grid's corners where the photos saw them. It's
     bundle adjustment again, but with known points and an unknown lens.
     """
@@ -80,23 +98,26 @@ def solve_lens(views, width, height):
     grid = np.zeros((CORNERS[0] * CORNERS[1], 3), np.float32)
     grid[:, :2] = np.mgrid[:CORNERS[0], :CORNERS[1]].T.reshape(-1, 2)
 
-    # Same model as the castle photos: one zoom number and one curve number.
-    flags = (cv2.CALIB_FIX_ASPECT_RATIO | cv2.CALIB_ZERO_TANGENT_DIST
-             | cv2.CALIB_FIX_K2 | cv2.CALIB_FIX_K3)
+    # One zoom number and three curve numbers. The castle's camera only needs
+    # one, but a phone lens can bend one way in the middle and back at the edges.
+    flags = cv2.CALIB_FIX_ASPECT_RATIO | cv2.CALIB_ZERO_TANGENT_DIST
     miss, K, curve, _, _, spread, _, _ = cv2.calibrateCameraExtended(
         [grid] * len(views), [v.astype(np.float32) for v in views],
         (width, height), np.eye(3), np.zeros(5), flags=flags)
-    return {"f": K[0, 0], "cx": K[0, 2], "cy": K[1, 2], "k": float(curve.ravel()[0]),
+    k1, k2, _, _, k3 = curve.ravel()[:5].tolist()  # the two gaps are for a tilted lens
+    return {"f": K[0, 0], "cx": K[0, 2], "cy": K[1, 2], "curve": [k1, k2, k3],
             "width": width, "height": height,
             # OpenCV reports the zoom's uncertainty second when across = down.
             "miss": float(miss), "f_uncertainty": float(spread.ravel()[1])}
 
 
-def coverage(views, width, height):
-    """The share of the photo, split into 8×6 boxes, that has had a corner in it."""
-    x = np.vstack(views)
-    boxes = np.floor(x / [width / 8, height / 6]).astype(int)
-    return len(np.unique(boxes, axis=0)) / 48
+def how_far_out(views, lens):
+    """How far from the image centre the boards reached, in pixels.
+
+    The lens curve is only measured this far out. Beyond it, it's a guess that
+    can be hundreds of pixels wrong, so photos.py ignores that part of a photo.
+    """
+    return float(np.linalg.norm(np.vstack(views) - [lens["cx"], lens["cy"]], axis=1).max())
 
 
 def calibrate(folder):
@@ -123,7 +144,7 @@ def calibrate(folder):
         raise ValueError(f"Only {len(views)} photos show the whole board. At least 5 are "
                          "needed, and 15 or more is better.")
     lens = solve_lens(views, *size)
-    lens["photos"], lens["coverage"] = len(views), coverage(views, *size)
+    lens["photos"], lens["reach"] = len(views), how_far_out(views, lens)
     return lens
 
 
@@ -141,15 +162,16 @@ def main():
 
     print(f"Zoom (f):     {lens['f']:.1f} pixels, give or take {2 * lens['f_uncertainty']:.1f}")
     print(f"Image centre: ({lens['cx']:.1f}, {lens['cy']:.1f})")
-    print(f"Lens curve:   {lens['k']:.4f}")
+    print(f"Lens curve:   {', '.join(f'{k:.3f}' for k in lens['curve'])}")
     print(f"Average miss: {lens['miss']:.2f} pixels, over {lens['photos']} photos")
     if lens["miss"] > 1:
         print("WARNING: the miss is over 1 pixel. Check the board is flat and the photos are sharp.")
     if lens["photos"] < 10:
         print("WARNING: fewer than 10 usable photos. More will make this more reliable.")
-    if lens["coverage"] < 0.6:
-        print(f"WARNING: the board only reached {lens['coverage']:.0%} of the photo area. Add photos "
-              "with it near the edges and corners.")
+    to_corner = np.hypot(lens["width"], lens["height"]) / 2
+    if lens["reach"] < 0.85 * to_corner:
+        print(f"NOTE: the boards only reached {lens['reach'] / to_corner:.0%} of the way to the photo's "
+              "corners, so\nthe rest is ignored. Photos with the board in the corners would fix that.")
     print(f"Saved {LENS_FILE}")
 
 
