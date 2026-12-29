@@ -7,7 +7,7 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; color: #e8e6e1;
                font: 14px/1.5 system-ui, sans-serif; }
-  canvas { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   aside { position: fixed; top: 16px; left: 16px; max-width: calc(100vw - 64px); padding: 12px 16px;
           background: rgba(21, 23, 26, .85); border: 1px solid #3a3d42; border-radius: 6px; pointer-events: none; }
@@ -22,28 +22,80 @@
 </style>
 </head>
 <body>
-<canvas aria-label="Rotatable 3D point cloud"></canvas>
+<canvas id="cloud"></canvas>
+<canvas id="lines" aria-label="Rotatable 3D point cloud"></canvas>
 <aside><dl></dl><p>Drag to turn, scroll to zoom, double-click to reset.</p>
 <button id="front">Front</button><button id="scene">Whole scene</button></aside>
 <script>
 const data = __DATA__;
-const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const canvas = document.querySelector("#lines"), ctx = canvas.getContext("2d");
 const list = document.querySelector("dl");
 for (const [name, value] of data.stats) {
   const dt = document.createElement("dt"), dd = document.createElement("dd");
   dt.textContent = name; dd.textContent = value; list.append(dt, dd);
 }
 
+// The points arrive as base64 text, because there can be a million of them.
+const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const points = new Float32Array(bytes(data.points).buffer), colours = bytes(data.colours);
+const count = points.length / 3;
+
 // Turn the view about the middle of the cloud. Medians ignore stray far points.
+const some = Array.from({ length: Math.min(count, 20000) }, (_, i) => 3 * Math.floor(i * count / Math.min(count, 20000)));
 const median = a => a.slice().sort((p, q) => p - q)[a.length >> 1];
-const castle = [0, 1, 2].map(i => median(data.points.map(p => p[i])));
+const castle = [0, 1, 2].map(i => median(some.map(p => points[p + i])));
 const home = { centre: castle, yaw: 0, pitch: 0, distance: Math.hypot(...castle) * 1.4 };
 // From above and to one side, turning about a point between castle and cameras.
 const cameras = [0, 1, 2].map(i => data.cameras.reduce((sum, c) => sum + c[0][i], 0) / data.cameras.length);
 const wholeScene = { centre: castle.map((v, i) => (v + cameras[i]) / 2),
                      yaw: 0.7, pitch: 0.6, distance: home.distance * 1.15 };
 let view = { ...home }, queued = false;
-const colours = data.colours.map(c => `rgb(${c})`);
+
+// The graphics card draws the points: this small program runs for each one.
+const cloud = document.querySelector("#cloud"), gl = cloud.getContext("webgl");
+if (gl) {
+  const program = gl.createProgram();
+  for (const [type, code] of [[gl.VERTEX_SHADER, `
+    attribute vec3 point; attribute vec3 colour; varying vec3 shade;
+    uniform vec3 centre; uniform vec2 yaw, pitch, lens; uniform float distance, near, gap, ratio;
+    void main() {
+      vec3 p = point - centre;                                             // the same as toView below
+      p.xz = vec2(yaw.x * p.x + yaw.y * p.z, yaw.x * p.z - yaw.y * p.x);
+      p.yz = vec2(pitch.x * p.y - pitch.y * p.z, pitch.y * p.y + pitch.x * p.z);
+      p.z += distance;
+      gl_Position = vec4(lens.x * p.x, -lens.y * p.y, p.z - 2.0 * near, p.z);
+      // Big enough to touch the next point, so that surfaces look solid.
+      gl_PointSize = clamp(gap / p.z, 2.0, 40.0) * ratio;
+      shade = colour;
+    }`], [gl.FRAGMENT_SHADER, `
+    precision mediump float; varying vec3 shade;
+    void main() { gl_FragColor = vec4(shade, 1.0); }`]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, code); gl.compileShader(shader); gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program); gl.useProgram(program);
+  for (const [name, values, type] of [["point", points, gl.FLOAT], ["colour", colours, gl.UNSIGNED_BYTE]]) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+    const place = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(place);
+    gl.vertexAttribPointer(place, 3, type, type === gl.UNSIGNED_BYTE, 0, 0);
+  }
+  gl.enable(gl.DEPTH_TEST);  // near points cover far ones
+  gl.set = (name, ...values) => gl[`uniform${values.length}f`](gl.getUniformLocation(program, name), ...values);
+} else {
+  document.querySelector("aside p").textContent = "This browser can't draw the points, because WebGL is turned off.";
+}
+
+function drawPoints(w, h, f, near, ratio) {
+  cloud.width = canvas.width; cloud.height = canvas.height;
+  gl.viewport(0, 0, cloud.width, cloud.height);
+  gl.set("centre", ...view.centre); gl.set("distance", view.distance); gl.set("near", near); gl.set("ratio", ratio);
+  gl.set("yaw", Math.cos(view.yaw), Math.sin(view.yaw)); gl.set("pitch", Math.cos(view.pitch), Math.sin(view.pitch));
+  gl.set("lens", 2 * f / w, 2 * f / h);
+  gl.set("gap", data.gap ? 1.7 * f * data.gap : 3.5 * home.distance);
+  gl.drawArrays(gl.POINTS, 0, count);
+}
 
 function toView([x, y, z]) {
   x -= view.centre[0]; y -= view.centre[1]; z -= view.centre[2];
@@ -65,15 +117,7 @@ function draw() {
   const f = Math.min(w, h) * 1.1, near = home.distance * 0.02;
   const screen = ([x, y, z]) => [w / 2 + f * x / z, h / 2 + f * y / z];
 
-  // Far points first, so that near ones cover them.
-  data.points.map((p, i) => [toView(p), i]).filter(([p]) => p[2] > near)
-    .sort((a, b) => b[0][2] - a[0][2])
-    .forEach(([p, i]) => {
-      const [sx, sy] = screen(p);
-      const size = Math.min(9, Math.max(2, 3.5 * home.distance / p[2]));
-      ctx.fillStyle = colours[i];
-      ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
-    });
+  if (gl) drawPoints(w, h, f, near, ratio);
 
   ctx.lineWidth = 1.5; ctx.font = "13px system-ui, sans-serif";
   data.cameras.forEach((camera, n) => {

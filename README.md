@@ -1,8 +1,8 @@
 # 3D Scanner
 
-Turns overlapping photos into a 3D point cloud, and works out where the camera was for each one.
+Turns overlapping photos into a solid-looking 3D model, and works out where the camera was for each one.
 
-![Point cloud of Sceaux Castle and the 11 camera positions, rebuilt from 11 photos](docs/viewer.png)
+![3D model of Sceaux Castle and the 11 camera positions, rebuilt from 11 photos](docs/viewer.png)
 
 **Status: it works with two photos or many.** I'm building this with AI, one step at a time, testing each part and learning the maths behind it. New work happens on the `step-by-step` branch.
 
@@ -13,6 +13,10 @@ I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_S
 ### All 11 photos together
 
 It places all 11 cameras and finds 17,953 3D points, with an average miss of 0.42 px, in about 50 seconds on my Mac. Every pair of neighbouring cameras is within 0.04° of COLMAP's rotation and 0.17° of its direction.
+
+### Filling in the surfaces
+
+The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 17,953 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
 
 ### Two photos at a time
 
@@ -43,6 +47,7 @@ With only two photos to work from, nine of the ten pairs meet the target.
 - The lens settings (zoom and distortion) also come from COLMAP, so the comparison isn't fully independent.
 - Photos alone can't show real size, so only the direction of the camera's movement is compared.
 - Each photo is only matched with the next three, so take them in order, stepping sideways.
+- The dense step needs photos about 5 to 15° apart, and leaves holes in plain, shiny or see-through things. It makes a dense cloud of points, not a closed surface you could 3D print.
 - My own photos have no COLMAP answer to compare with, so they only get an average miss.
 
 ## Run it
@@ -68,7 +73,7 @@ git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sc
 
 ### Upload photos on a web page
 
-Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 12 JPG, PNG or HEIC photos. It combines them into one 3D model. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
+Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 12 JPG, PNG or HEIC photos. It combines them into one 3D model, which can take a few minutes. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
 
 ### Choose other photos
 
@@ -96,7 +101,8 @@ I calibrated my phone's main camera with 14 photos of the board, and the corners
 | 6. Compare with COLMAP                                            | `reconstruct.py` |
 | 7. Link matches across many photos and add cameras one at a time  | `combine.py`     |
 | 8. Fine-tune all the cameras and points together                  | `adjust.py`      |
-| 9. Show the result in a browser                                   | `viewer.py`      |
+| 9. Find a depth for nearly every pixel                            | `dense.py`       |
+| 10. Show the result in a browser (WebGL)                          | `viewer.py`      |
 | For your own photos: work out the lens settings (OpenCV)          | `calibrate.py`   |
 | Upload page (Flask)                                               | `website.py`     |
 
@@ -117,6 +123,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Reconstruct my own photos
 - [x] Upload page
 - [x] Combine more than two photos
+- [x] Fill in the surfaces
 
 ## Built with
 

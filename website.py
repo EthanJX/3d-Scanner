@@ -83,7 +83,7 @@ def build(files):
     K, curve, reach, source = choose_lens(photos[0], cameras[0])
     found = [correct_and_find(photo, K, curve, reach) for photo in photos]
     r = combine([features for _, *features in found], K)
-    return combined_page(r, [photo for photo, *_ in found], K, [["Lens", source]])
+    return combined_page(r, [photo for photo, *_ in found], K, [["Lens", source]], reach)
 
 
 def upload_page(error=None):

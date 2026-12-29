@@ -3,9 +3,10 @@
     python viewer.py                             # the first two photos
     python viewer.py 100_7104.JPG 100_7105.JPG   # another pair
     python viewer.py --mine IMG_1.JPG IMG_2.JPG  # two of my own photos
-    python viewer.py --all                       # every photo in one model
+    python viewer.py --all                       # every photo in one solid model
 """
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -14,8 +15,9 @@ import numpy as np
 
 from calibrate import list_photos
 from combine import combine
+from dense import fill_in
 from photos import (MY_PHOTO_DIR, PHOTO_DIR, choose_photos, correct_lens, lens_settings,
-                    load_and_find, load_photo, photo_parser)
+                    load_and_find, load_photo, my_lens, photo_parser)
 from reconstruct import reconstruct
 
 HERE = Path(__file__).parent
@@ -34,11 +36,16 @@ def camera_outline(K, R, t, width, height, depth=0.25):
     return (in_camera - t) @ R  # undo R @ x + t
 
 
-def make_page(X, colours, cameras, numbers):
-    """Put the data into the web page. Returns the finished HTML."""
+def make_page(X, colours, cameras, numbers, gap=0):
+    """Put the data into the web page. Returns the finished HTML.
+
+    gap is how far apart neighbouring points are, if they cover surfaces. The
+    page then draws them big enough to touch.
+    """
     data = json.dumps({
-        "points": np.round(X, 4).tolist(),
-        "colours": colours.tolist(),
+        "points": base64.b64encode(X.astype("<f4").tobytes()).decode(),
+        "colours": base64.b64encode(colours.astype(np.uint8).tobytes()).decode(),
+        "gap": float(gap),
         "cameras": [np.round(camera, 4).tolist() for camera in cameras],
         "stats": numbers,
     })
@@ -55,8 +62,8 @@ def results_page(r, photo, K, numbers):
     return make_page(r["X"], point_colours(photo, r["x1"]), cameras, numbers)
 
 
-def combined_page(r, photos, K, numbers):
-    """The web page for a model that combine.py built from many photos."""
+def combined_page(r, photos, K, numbers, reach=np.inf):
+    """The web page for a model that combine.py built, with its surfaces filled in."""
     height, width = photos[0].shape[:2]
     order = [r["first"]] + [i for i in np.flatnonzero(r["placed"]) if i != r["first"]]
     cameras = [camera_outline(K, r["Rs"][i], r["ts"][i], width, height, depth=0.15) for i in order]
@@ -64,10 +71,12 @@ def combined_page(r, photos, K, numbers):
     for i in order:  # a point takes its colour from one of the photos that saw it
         here = r["photo"] == i
         colours[r["point"][here]] = point_colours(photos[i], r["x"][here])
+    X, more_colours, gap = fill_in(r, photos, K, reach)
+    X, colours = np.vstack([r["X"], X]), np.vstack([colours, more_colours])
     numbers = numbers + [["Photos used", f"{len(order)} of {len(photos)}"],
-                         ["3D points", f"{len(r['X']):,}"],
+                         ["3D points", f"{len(X):,}"],
                          ["Average miss", f"{r['miss']:.2f} pixels"]]
-    return make_page(r["X"], colours, cameras, numbers)
+    return make_page(X, colours, cameras, numbers, gap)
 
 
 def save(page):
@@ -88,7 +97,8 @@ def main():
         K, _ = lens_settings(args.mine)
         found = [load_and_find(name, args.mine) for name in names]
         r = combine([features for _, *features in found], K)
-        return save(combined_page(r, [photo for photo, *_ in found], K, []))
+        return save(combined_page(r, [photo for photo, *_ in found], K, [],
+                                  my_lens()["reach"] if args.mine else np.inf))
 
     names = choose_photos(parser, args)
     r = reconstruct(*names, mine=args.mine)

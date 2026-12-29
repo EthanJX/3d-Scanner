@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 
@@ -30,6 +31,6 @@ def test_page_holds_the_data_and_cannot_be_broken_by_it():
     assert "__DATA__" not in page
     assert page.count("</script>") == 1
     data = json.loads(re.search(r"const data = (.*);", page).group(1))
-    assert data["points"] == [[1.0, 2.0, 3.0]]
-    assert data["colours"] == [[255, 0, 9]]
+    assert np.frombuffer(base64.b64decode(data["points"]), "<f4").tolist() == [1.0, 2.0, 3.0]
+    assert list(base64.b64decode(data["colours"])) == [255, 0, 9]
     assert data["stats"] == numbers
