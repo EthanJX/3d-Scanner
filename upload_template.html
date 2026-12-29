@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Scanner</title>
+<style>
+  body { max-width: 480px; margin: 12vh auto; padding: 0 20px; background: #15171a; color: #e8e6e1;
+         font: 16px/1.5 system-ui, sans-serif; }
+  input, button { display: block; width: 100%; box-sizing: border-box; margin: 16px 0; font: inherit; color: inherit; }
+  button { padding: 10px; background: #2a5a94; border: 0; border-radius: 6px; cursor: pointer; }
+  button:disabled { background: #3a3d42; cursor: wait; }
+  .error { color: #ff9b8a; }
+</style>
+</head>
+<body>
+<h1>3D Scanner</h1>
+<p>Choose 2 to {{ most }} photos of something that isn't moving. Take a small step sideways between each one, and don't zoom.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data">
+  <input type="file" name="photos" aria-label="Photos" accept=".jpg,.jpeg,.png,.heic" multiple required>
+  <button>Build 3D model</button>
+</form>
+<script>
+  const button = document.querySelector("button");
+  document.querySelector("form").onsubmit = () => { button.disabled = true; button.textContent = "Building… this can take a minute"; };
+  onpageshow = () => { button.disabled = false; button.textContent = "Build 3D model"; };
+</script>
+</body>
+</html>

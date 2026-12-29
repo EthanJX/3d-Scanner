@@ -43,6 +43,14 @@ def make_page(X, colours, cameras, numbers):
     return page.replace("__DATA__", data.replace("<", "\\u003c"))
 
 
+def results_page(r, photo, K, numbers):
+    """The web page for a finished reconstruction. photo is the first photo."""
+    height, width = photo.shape[:2]
+    cameras = [camera_outline(K, np.eye(3), np.zeros(3), width, height),
+               camera_outline(K, r["R"], r["t"], width, height)]
+    return make_page(r["X"], point_colours(photo, r["x1"]), cameras, numbers)
+
+
 def main():
     parser = photo_parser("Make a web page showing the 3D points and both cameras.")
     args = parser.parse_args()
@@ -51,9 +59,6 @@ def main():
 
     K, curve = lens_settings(args.mine)
     photo = correct_lens(load_photo(names[0], args.mine), K, curve)
-    height, width = photo.shape[:2]
-    cameras = [camera_outline(K, np.eye(3), np.zeros(3), width, height),
-               camera_outline(K, r["R"], r["t"], width, height)]
     numbers = [
         ["Photos", " and ".join(names)],
         ["3D points", f"{len(r['X']):,}"],
@@ -65,8 +70,7 @@ def main():
 
     path = HERE / "output" / "viewer.html"
     path.parent.mkdir(exist_ok=True)
-    page = make_page(r["X"], point_colours(photo, r["x1"]), cameras, numbers)
-    path.write_text(page, encoding="utf-8")
+    path.write_text(results_page(r, photo, K, numbers), encoding="utf-8")
     print(f"Saved {path}")
 
 

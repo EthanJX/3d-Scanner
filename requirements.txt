@@ -2,5 +2,8 @@ numpy
 scipy
 matplotlib
 opencv-python
+flask
+pillow
+pillow-heif
 pycolmap
 pytest

@@ -59,10 +59,24 @@ def reconstruct(name1, name2, mine=False):
     K, _ = lens_settings(mine)
     _, x1, d1 = load_and_find(name1, mine)
     _, x2, d2 = load_and_find(name2, mine)
+    try:
+        result = rebuild(K, x1, d1, x2, d2)
+    except ValueError as problem:
+        raise ValueError(f"{name1} and {name2}: {problem}") from None
+    if not mine:
+        R_colmap, t_colmap = colmap_movement(name1, name2)
+        result["rotation"] = rotation_error(result["R"], R_colmap)
+        result["direction"] = direction_error(result["t"], t_colmap)
+    return result
+
+
+def rebuild(K, x1, d1, x2, d2):
+    """Turn two photos' features (pixels and descriptors) into 3D points."""
+    too_few = ValueError("too few matches. Choose two photos that share more of the scene.")
+    if min(len(x1), len(x2)) < 20:
+        raise too_few
     i1, i2 = match_features(d1, d2)
     x1, x2 = x1[i1], x2[i2]
-    too_few = ValueError(f"{name1} and {name2} have too few matches. Choose two photos "
-                         "that share more of the scene.")
     if len(x1) < 20:
         raise too_few
 
@@ -72,18 +86,13 @@ def reconstruct(name1, name2, mine=False):
     R, t, _ = recover_pose(E, x1[agree], x2[agree], K)
     R, t, X, used = refine(x1, x2, K, R, t, agree)
 
-    result = {
+    return {
         "R": R, "t": t, "X": X,
         "x1": x1[used], "x2": x2[used],
         "matches": len(x1),
         "miss": average_miss(pixel_errors(X, x1[used], x2[used], K, R, t)),
         "angle": typical_angle(X, R, t),
     }
-    if not mine:
-        R_colmap, t_colmap = colmap_movement(name1, name2)
-        result["rotation"] = rotation_error(R, R_colmap)
-        result["direction"] = direction_error(t, t_colmap)
-    return result
 
 
 def table_row(names):

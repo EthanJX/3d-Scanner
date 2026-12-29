@@ -55,6 +55,12 @@ git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sc
 | `python photos.py`            | Draws the matches in `output/matches.jpg`                                      |
 | `python -m pytest`            | Runs the tests, which don't need the photos                                    |
 
+### Upload photos on a web page
+
+Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 6 JPG, PNG or HEIC photos. It tries each neighbouring pair and shows the best one in 3D. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
+
+### Choose other photos
+
 To use another pair, add the names: `python viewer.py 100_7104.JPG 100_7105.JPG`
 
 ### Use your own photos
@@ -79,6 +85,7 @@ I calibrated my phone's main camera with 14 photos of the board, and the corners
 | 6. Compare with COLMAP                                            | `reconstruct.py` |
 | 7. Show the result in a browser                                   | `viewer.py`      |
 | For your own photos: work out the lens settings (OpenCV)          | `calibrate.py`   |
+| Upload page (Flask)                                               | `website.py`     |
 
 The matching and geometry are written in this project instead of calling OpenCV's versions. `camera.py` and `scene.py` make a scene with known answers, which most of the tests check against.
 
@@ -95,10 +102,11 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Checkerboard calibration
 - [x] Calibrate my iPhone 18 Pro
 - [x] Reconstruct my own photos
+- [x] Upload page
 
 ## Built with
 
-Python, NumPy, SciPy and OpenCV. Results are checked against COLMAP.
+Python, NumPy, SciPy, OpenCV and Flask. Results are checked against COLMAP.
 
 ## Why I'm building this
 

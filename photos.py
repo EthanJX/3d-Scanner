@@ -84,12 +84,21 @@ def load_and_find(name, mine=False):
     Returns the corrected photo, the features' pixels and their descriptors.
     """
     K, curve = lens_settings(mine)
-    photo = correct_lens(load_photo(name, mine), K, curve)
+    return correct_and_find(load_photo(name, mine), K, curve, my_lens()["reach"] if mine else np.inf)
+
+
+def correct_and_find(photo, K, curve, reach=np.inf):
+    """The same, for a photo that's already loaded.
+
+    Features more than `reach` pixels from the centre are left out, because the
+    lens curve wasn't measured there.
+    """
+    photo = correct_lens(photo, K, curve)
     x, descriptors = find_features(photo)
-    if mine:  # leave out the edges, where the lens curve wasn't measured
-        measured = np.linalg.norm(x - K[:2, 2], axis=1) < my_lens()["reach"]
-        x, descriptors = x[measured], descriptors[measured]
-    return photo, x, descriptors
+    if len(x) == 0:  # a blank photo
+        return photo, np.empty((0, 2)), np.empty((0, 128), np.float32)
+    measured = np.linalg.norm(x - K[:2, 2], axis=1) < reach
+    return photo, x[measured], descriptors[measured]
 
 
 def two_nearest(d1, d2, block=1000):
