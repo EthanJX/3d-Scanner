@@ -13,12 +13,12 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 from calibrate import LENS_FILE, MY_PHOTOS, list_photos
+from combine import combine
 from photos import correct_and_find, my_lens
-from reconstruct import rebuild
-from viewer import results_page
+from viewer import combined_page
 
 HERE = Path(__file__).parent
-MOST_PHOTOS = 6
+MOST_PHOTOS = 12
 MOST_PIXELS = 50_000_000
 LONGEST_SIDE = 4032  # bigger photos are shrunk to this, to keep it quick
 
@@ -73,7 +73,7 @@ def choose_lens(photo, camera):
 
 
 def build(files):
-    """Rebuild every neighbouring pair and return the best one's web page."""
+    """Combine the photos into one model and return its web page."""
     files = sorted(files, key=lambda file: file.filename)
     if not 2 <= len(files) <= MOST_PHOTOS:
         raise ValueError(f"Choose between 2 and {MOST_PHOTOS} photos.")
@@ -82,26 +82,8 @@ def build(files):
         raise ValueError("All the photos need the same camera, the same zoom, and the phone held the same way.")
     K, curve, reach, source = choose_lens(photos[0], cameras[0])
     found = [correct_and_find(photo, K, curve, reach) for photo in photos]
-
-    results = []
-    for i in range(len(found) - 1):
-        try:
-            results.append((rebuild(K, *found[i][1:], *found[i + 1][1:]), i))
-        except ValueError:
-            pass  # too few matches, so try the next pair
-    if not results:
-        raise ValueError("Too few matches. Choose photos that share more of the scene.")
-    # The most points wins, unless the cameras were too close together to trust.
-    r, i = max(results, key=lambda result: (result[0]["angle"] >= 2, len(result[0]["X"])))
-    numbers = [
-        ["Photos", f"{files[i].filename} and {files[i + 1].filename}"],
-        ["3D points", f"{len(r['X']):,}"],
-        ["Average miss", f"{r['miss']:.2f} pixels"],
-        ["Lens", source],
-    ]
-    if r["angle"] < 2:
-        numbers.append(["Warning", "depth is unreliable, step further sideways"])
-    return results_page(r, found[i][0], K, numbers)
+    r = combine([features for _, *features in found], K)
+    return combined_page(r, [photo for photo, *_ in found], K, [["Lens", source]])
 
 
 def upload_page(error=None):

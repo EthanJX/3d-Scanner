@@ -1,14 +1,22 @@
 # 3D Scanner
 
-Turns two overlapping photos into a 3D point cloud, and works out how the camera moved between them.
+Turns overlapping photos into a 3D point cloud, and works out where the camera was for each one.
 
-![Point cloud of Sceaux Castle and the two camera positions, rebuilt from two photos](docs/viewer.png)
+![Point cloud of Sceaux Castle and the 11 camera positions, rebuilt from 11 photos](docs/viewer.png)
 
-**Status: the two-photo version works.** I'm building this with AI, one step at a time, testing each part and learning the maths behind it. New work happens on the `step-by-step` branch.
+**Status: it works with two photos or many.** I'm building this with AI, one step at a time, testing each part and learning the maths behind it. New work happens on the `step-by-step` branch.
 
 ## Results
 
-I ran it on every neighbouring pair of the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_SceauxCastle) and compared the camera movement with [COLMAP](https://colmap.github.io), the standard open-source tool. My target was under 0.5° of rotation error and under 2° of direction error. Nine of the ten pairs meet it.
+I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_SceauxCastle) and compared the camera movement with [COLMAP](https://colmap.github.io), the standard open-source tool. My target was under 0.5° of rotation error and under 2° of direction error between neighbouring photos.
+
+### All 11 photos together
+
+It places all 11 cameras and finds 17,953 3D points, with an average miss of 0.42 px, in about 50 seconds on my Mac. Every pair of neighbouring cameras is within 0.04° of COLMAP's rotation and 0.17° of its direction.
+
+### Two photos at a time
+
+With only two photos to work from, nine of the ten pairs meet the target.
 
 | Photos        | Matches | 3D points | Average miss | Rotation error | Direction error |
 | ------------- | ------- | --------- | ------------ | -------------- | --------------- |
@@ -27,13 +35,14 @@ I ran it on every neighbouring pair of the [Sceaux Castle photos](https://github
 
 ### The pair that misses the target
 
-7109 and 7110 have the fewest matches, and more than half of them are wrong. Letting RANSAC run for longer when few matches agree cut the errors from 3.4° and 19° to 1.29° and 5.05°. The rest doesn't look fixable from two photos: the camera that fits them best is about 1.4° and 5.4° away from COLMAP's, and it fits these matches better than COLMAP's does. COLMAP uses all 11 photos, so adding a third photo is the way to settle it.
+7109 and 7110 have the fewest matches, and more than half of them are wrong. Letting RANSAC run for longer when few matches agree cut the errors from 3.4° and 19° to 1.29° and 5.05°. The rest didn't look fixable from two photos: the camera that fits them best is about 1.4° and 5.4° away from COLMAP's, and it fits these matches better than COLMAP's does. Using all 11 photos settled it: the same pair is then 0.03° and 0.10° away.
 
 ### Limits
 
 - COLMAP is a very good estimate, not the exact truth.
 - The lens settings (zoom and distortion) also come from COLMAP, so the comparison isn't fully independent.
-- Two photos can't show real size, so only the direction of the camera's movement is compared.
+- Photos alone can't show real size, so only the direction of the camera's movement is compared.
+- Each photo is only matched with the next three, so take them in order, stepping sideways.
 - My own photos have no COLMAP answer to compare with, so they only get an average miss.
 
 ## Run it
@@ -49,15 +58,17 @@ git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sc
 
 | Command                       | What it does                                                                   |
 | ----------------------------- | ------------------------------------------------------------------------------ |
-| `python viewer.py`            | Rebuilds the castle and saves `output/viewer.html`, which opens in any browser |
+| `python viewer.py --all`      | Rebuilds the castle from all 11 photos and saves `output/viewer.html`          |
+| `python viewer.py`            | The same, from only the first two photos                                       |
+| `python combine.py`           | Compares the 11-photo model with COLMAP                                        |
 | `python reconstruct.py`       | Prints the errors for the first pair                                           |
-| `python reconstruct.py --all` | Prints the results table above                                                 |
+| `python reconstruct.py --all` | Prints the two-photo results table above                                       |
 | `python photos.py`            | Draws the matches in `output/matches.jpg`                                      |
 | `python -m pytest`            | Runs the tests, which don't need the photos                                    |
 
 ### Upload photos on a web page
 
-Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 6 JPG, PNG or HEIC photos. It tries each neighbouring pair and shows the best one in 3D. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
+Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 12 JPG, PNG or HEIC photos. It combines them into one 3D model. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
 
 ### Choose other photos
 
@@ -71,7 +82,7 @@ I calibrated my phone's main camera with 14 photos of the board, and the corners
 2. Take 15 to 20 photos of the board from different angles, and put them in `data/my_photos/checkerboard`.
 3. With the same camera settings, photograph your object, stepping sideways between shots. Put those in `data/my_photos/object`.
 4. Run `python calibrate.py` to work out the lens settings.
-5. Run `python reconstruct.py --mine --all` to compare the pairs, then `python viewer.py --mine IMG_1.JPG IMG_2.JPG` with the best one.
+5. Run `python viewer.py --mine --all` to combine them, then open `output/viewer.html`.
 
 ## How it works
 
@@ -83,7 +94,9 @@ I calibrated my phone's main camera with 14 photos of the board, and the corners
 | 4. Recover the camera's movement and triangulate the 3D points    | `pose.py`        |
 | 5. Fine-tune everything with bundle adjustment (SciPy's solver)   | `bundle.py`      |
 | 6. Compare with COLMAP                                            | `reconstruct.py` |
-| 7. Show the result in a browser                                   | `viewer.py`      |
+| 7. Link matches across many photos and add cameras one at a time  | `combine.py`     |
+| 8. Fine-tune all the cameras and points together                  | `adjust.py`      |
+| 9. Show the result in a browser                                   | `viewer.py`      |
 | For your own photos: work out the lens settings (OpenCV)          | `calibrate.py`   |
 | Upload page (Flask)                                               | `website.py`     |
 
@@ -103,6 +116,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Calibrate my iPhone 18 Pro
 - [x] Reconstruct my own photos
 - [x] Upload page
+- [x] Combine more than two photos
 
 ## Built with
 

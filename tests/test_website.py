@@ -37,7 +37,7 @@ def test_home_page_has_an_upload_form(client):
 
 
 @pytest.mark.parametrize("files, message", [
-    ([picture(BLANK)], b"Choose between 2 and 6"),
+    ([picture(BLANK)], b"Choose between 2 and 12"),
     ([io.BytesIO(b"not a photo"), picture(BLANK)], b"Could not read"),
     ([picture(BLANK), picture(BLANK[:80])], b"same camera"),
     ([picture(BLANK, zoom=24), picture(BLANK, zoom=48)], b"same camera"),

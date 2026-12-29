@@ -39,7 +39,8 @@ const median = a => a.slice().sort((p, q) => p - q)[a.length >> 1];
 const castle = [0, 1, 2].map(i => median(data.points.map(p => p[i])));
 const home = { centre: castle, yaw: 0, pitch: 0, distance: Math.hypot(...castle) * 1.4 };
 // From above and to one side, turning about a point between castle and cameras.
-const wholeScene = { centre: castle.map((v, i) => (v + (data.cameras[0][0][i] + data.cameras[1][0][i]) / 2) / 2),
+const cameras = [0, 1, 2].map(i => data.cameras.reduce((sum, c) => sum + c[0][i], 0) / data.cameras.length);
+const wholeScene = { centre: castle.map((v, i) => (v + cameras[i]) / 2),
                      yaw: 0.7, pitch: 0.6, distance: home.distance * 1.15 };
 let view = { ...home }, queued = false;
 const colours = data.colours.map(c => `rgb(${c})`);
@@ -79,13 +80,13 @@ function draw() {
     const c = camera.map(toView);
     if (c.some(p => p[2] <= near)) return;
     const s = c.map(screen);
-    ctx.strokeStyle = ctx.fillStyle = ["#6da7ec", "#eb8a4f"][n];
+    ctx.strokeStyle = ctx.fillStyle = n ? "#eb8a4f" : "#6da7ec";
     ctx.beginPath();
     for (const [a, b] of [[0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [2, 3], [3, 4], [4, 1]]) {
       ctx.moveTo(...s[a]); ctx.lineTo(...s[b]);
     }
     ctx.stroke();
-    ctx.fillText(`Camera ${n + 1}`, s[4][0], s[4][1] + 16 + 16 * n);
+    ctx.fillText(`Camera ${n + 1}`, s[4][0], s[4][1] + 16 + 16 * (n % 2));
   });
 }
 const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
