@@ -22,12 +22,14 @@ from bundle import average_miss, refine
 from calibrate import list_photos
 from camera import project
 from epipolar import essential, pixels_to_rays
-from photos import MY_PHOTO_DIR, PHOTO_DIR, lens_settings, load_and_find, match_features
+from photos import MY_PHOTO_DIR, PHOTO_DIR, lens_settings, load_and_find, match_features, two_nearest
 from pose import recover_pose
 from ransac import line_distances, ransac
 from reconstruct import colmap_movement, direction_error, rotation_error, typical_angle
 
 NEIGHBOURS = 3    # match each photo with the next three
+LOOKALIKES = 6    # and with up to six others that seem to show the same things
+LEAST_SHARED = 0.08  # which means at least 8% of its spots look familiar
 FEWEST = 30       # fewer agreeing matches or points than this could be luck
 MOST_MISS = 4.0   # pixels, as in bundle.py
 LEAST_ANGLE = 1.5  # degrees between a point's cameras, or its depth is a guess
@@ -43,10 +45,39 @@ def match_pair(x1, d1, x2, d2, K):
     return i1, i2, E, agree
 
 
+def quick_look(some, descriptors):
+    """The share of a few spots that have a clear match in another photo."""
+    if len(some) == 0 or len(descriptors) < 2:
+        return 0.0
+    _, best, second = two_nearest(some, descriptors)
+    return (best < 0.8 * second).mean()
+
+
+def choose_pairs(features):
+    """Which pairs of photos to match.
+
+    Matching every pair properly would take too long. So look for 500 spots
+    from each photo in all the others, and pick the photos where the most turn
+    up. This finds the way back to the start after walking all the way round,
+    and it doesn't matter what order the photos are in.
+    """
+    count = len(features)
+    rng = np.random.default_rng(0)
+    some = [d[rng.permutation(len(d))[:500]] for _, d in features]
+    pairs = {(a, b) for a, b in combinations(range(count), 2) if b - a <= NEIGHBOURS}
+    for b, (_, descriptors) in enumerate(features):
+        shared = np.array([quick_look(s, descriptors) for s in some])
+        shared[b] = 0
+        for a in np.argsort(-shared)[:LOOKALIKES]:
+            if shared[a] >= LEAST_SHARED:
+                pairs.add((min(a, b), max(a, b)))
+    return sorted((int(a), int(b)) for a, b in pairs)
+
+
 def match_all(features, K):
-    """Match every photo with the next few. Returns {(a, b): match_pair's answer}."""
-    pairs = [(a, b) for a, b in combinations(range(len(features)), 2) if b - a <= NEIGHBOURS]
-    with ProcessPoolExecutor(min(4, len(pairs), os.cpu_count() or 1)) as pool:
+    """Match the photos that overlap. Returns {(a, b): match_pair's answer}."""
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        pairs = choose_pairs(features)
         jobs = [pool.submit(match_pair, *features[a], *features[b], K) for a, b in pairs]
         found = [job.result() for job in jobs]
     return {pair: f for pair, f in zip(pairs, found) if f[3].sum() >= FEWEST}
@@ -104,11 +135,13 @@ def triangulate_many(Rs, ts, rays, photo, point, count):
 def widest_angle(X, Rs, ts, photo, point):
     """For each point, the widest angle between two cameras' lines to it."""
     centres = -np.einsum("nji,nj->ni", Rs, ts)
-    towards = np.full((len(X), len(Rs), 3), np.nan)
+    towards = np.zeros((len(X), len(Rs), 3))
+    seen = np.zeros((len(X), len(Rs)), dtype=bool)
+    seen[point, photo] = True
     lines = centres[photo] - X[point]
     towards[point, photo] = lines / np.linalg.norm(lines, axis=1, keepdims=True)
-    cosine = np.einsum("nai,nbi->nab", towards, towards)
-    smallest = np.where(np.isnan(cosine), 1, cosine).min(axis=(1, 2))
+    cosine = towards @ towards.transpose(0, 2, 1)
+    smallest = np.where(seen[:, :, None] & seen[:, None, :], cosine, 1).min(axis=(1, 2))
     return np.degrees(np.arccos(np.clip(smallest, -1, 1)))
 
 

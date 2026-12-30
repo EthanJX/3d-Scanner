@@ -12,11 +12,25 @@ I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_S
 
 ### All 11 photos together
 
-It places all 11 cameras and finds 17,953 3D points, with an average miss of 0.42 px, in about 50 seconds on my Mac. Every pair of neighbouring cameras is within 0.04° of COLMAP's rotation and 0.17° of its direction.
+It places all 11 cameras and finds 17,968 3D points, with an average miss of 0.43 px, in about a minute on my Mac. Every pair of neighbouring cameras is within 0.03° of COLMAP's rotation and 0.18° of its direction.
+
+### All the way round an object
+
+When you walk in a circle, small errors build up and the two ends don't meet. So the program takes a quick look for familiar spots in every pair of photos, which finds the way back to the start, and then adjusts everything together.
+
+I tested it on [Temple Ring](https://vision.middlebury.edu/mview/data/): 47 photos taken by a robot arm all the way round a small model temple, with the true camera positions supplied. They aren't in walking order, and some are upside down.
+
+| Temple Ring | Result |
+| --- | --- |
+| Photos placed | 47 of 47 |
+| Camera position error | 0.9 mm on average, 3.6 mm at worst |
+| Camera rotation error | 0.15° on average, 0.37° at worst |
+
+To see how much closing the loop matters, I made the lens settings 6% wrong and removed the matches that join the ends. The ends were then 3.1° out. With those matches, they were 0.04° out.
 
 ### Filling in the surfaces
 
-The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 17,953 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
+The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 17,968 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
 
 ### Two photos at a time
 
@@ -39,14 +53,15 @@ With only two photos to work from, nine of the ten pairs meet the target.
 
 ### The pair that misses the target
 
-7109 and 7110 have the fewest matches, and more than half of them are wrong. Letting RANSAC run for longer when few matches agree cut the errors from 3.4° and 19° to 1.29° and 5.05°. The rest didn't look fixable from two photos: the camera that fits them best is about 1.4° and 5.4° away from COLMAP's, and it fits these matches better than COLMAP's does. Using all 11 photos settled it: the same pair is then 0.03° and 0.10° away.
+7109 and 7110 have the fewest matches, and more than half of them are wrong. Letting RANSAC run for longer when few matches agree cut the errors from 3.4° and 19° to 1.29° and 5.05°. The rest didn't look fixable from two photos: the camera that fits them best is about 1.4° and 5.4° away from COLMAP's, and it fits these matches better than COLMAP's does. Using all 11 photos settled it: the same pair is then 0.02° and 0.10° away.
 
 ### Limits
 
 - COLMAP is a very good estimate, not the exact truth.
 - The lens settings (zoom and distortion) also come from COLMAP, so the comparison isn't fully independent.
 - Photos alone can't show real size, so only the direction of the camera's movement is compared.
-- Each photo is only matched with the next three, so take them in order, stepping sideways.
+- Each photo is only matched with the next three and up to six lookalikes, so step sideways a little at a time.
+- Closing the loop fixed up to 8° of drift in my tests. I haven't tried more than that.
 - The dense step needs photos about 5 to 15° apart, and leaves holes in plain, shiny or see-through things. It makes a dense cloud of points, not a closed surface you could 3D print.
 - My own photos have no COLMAP answer to compare with, so they only get an average miss.
 
@@ -59,6 +74,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sceaux
+curl --create-dirs -o data/temple/templeRing.zip https://vision.middlebury.edu/mview/data/data/templeRing.zip
+unzip data/temple/templeRing.zip -d data/temple
 ```
 
 | Command                       | What it does                                                                   |
@@ -66,6 +83,7 @@ git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sc
 | `python viewer.py --all`      | Rebuilds the castle from all 11 photos and saves `output/viewer.html`          |
 | `python viewer.py`            | The same, from only the first two photos                                       |
 | `python combine.py`           | Compares the 11-photo model with COLMAP                                        |
+| `python temple.py`            | Tests on Temple Ring. Add `--view` to see it in 3D too, which takes longer     |
 | `python reconstruct.py`       | Prints the errors for the first pair                                           |
 | `python reconstruct.py --all` | Prints the two-photo results table above                                       |
 | `python photos.py`            | Draws the matches in `output/matches.jpg`                                      |
@@ -124,6 +142,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Upload page
 - [x] Combine more than two photos
 - [x] Fill in the surfaces
+- [x] Close the loop when walking all the way round
 
 ## Built with
 
@@ -135,4 +154,4 @@ As I take on bigger and more complex hardware projects at the University of Wate
 
 ## Credits
 
-Sceaux Castle photos © 2012 Pierre Moulon. They are downloaded separately and aren't included here.
+Sceaux Castle photos © 2012 Pierre Moulon. The Temple Ring photos and camera positions are from the Middlebury multi-view stereo dataset (Seitz, Diebel, Scharstein, Curless and Szeliski). Both are downloaded separately and aren't included here.

@@ -73,18 +73,27 @@ def depth_guesses(r, i, neighbours, K):
     return 1 / np.linspace(1 / far, 1 / near, int(np.clip(pixels, 48, MOST_DEPTHS)))
 
 
-def likeness(a, b):
+def blur(image):
+    """The average of the patch around each pixel."""
+    return cv2.boxFilter(image, -1, (WINDOW, WINDOW))
+
+
+def average_and_spread(image):
+    average = blur(image)
+    return average, np.maximum(blur(image * image) - average * average, 0)
+
+
+def likeness(a, b, about_a):
     """How alike two photos are around each pixel, from -1 to 1.
 
     Each patch has its average taken away and is divided by its contrast, so
-    one photo being brighter doesn't matter.
+    one photo being brighter doesn't matter. about_a is average_and_spread(a),
+    which is the same for every depth, so it's only worked out once.
     """
-    def blur(image):
-        return cv2.boxFilter(image, -1, (WINDOW, WINDOW))
-    mean_a, mean_b = blur(a), blur(b)
-    together = blur(a * b) - mean_a * mean_b
-    spread_a, spread_b = blur(a * a) - mean_a**2, blur(b * b) - mean_b**2
-    return together / np.sqrt(np.maximum(spread_a, 0) * np.maximum(spread_b, 0) + 4.0)
+    average_a, spread_a = about_a
+    average_b, spread_b = average_and_spread(b)
+    together = blur(a * b) - average_a * average_b
+    return together / np.sqrt(spread_a * spread_b + 4)
 
 
 def compare_depths(grey, others, trusted, K, moves, depths):
@@ -95,7 +104,8 @@ def compare_depths(grey, others, trusted, K, moves, depths):
     """
     height, width = grey.shape
     K_inv = np.linalg.inv(K)
-    volume = np.empty((height, width, len(depths)), np.float32)
+    volume = np.empty((len(depths), height, width), np.float32)
+    about_grey = average_and_spread(grey)
     for d, depth in enumerate(depths):
         scores = []
         for other, (R, t) in zip(others, moves):
@@ -104,11 +114,12 @@ def compare_depths(grey, others, trusted, K, moves, depths):
             flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
             lined_up = cv2.warpPerspective(other, H, (width, height), flags=flags)
             inside = cv2.warpPerspective(trusted, H, (width, height), flags=flags)
-            scores.append(np.where(inside > 0.99, likeness(grey, lined_up), 0))
+            scores.append(np.where(inside > 0.99, likeness(grey, lined_up, about_grey), 0))
         # Something may hide the spot in some photos, so only the best two count.
-        best = np.sort(scores, axis=0)[-2:]
-        volume[:, :, d] = best.mean(axis=0)
-    return volume
+        if len(scores) > 2:
+            scores = np.partition(scores, -2, axis=0)[-2:]
+        volume[d] = np.mean(scores, axis=0)
+    return np.ascontiguousarray(volume.transpose(1, 2, 0))
 
 
 def smooth_costs(cost, grey):

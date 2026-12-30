@@ -130,7 +130,7 @@ function draw() {
       ctx.moveTo(...s[a]); ctx.lineTo(...s[b]);
     }
     ctx.stroke();
-    ctx.fillText(`Camera ${n + 1}`, s[4][0], s[4][1] + 16 + 16 * (n % 2));
+    if (n % Math.ceil(data.cameras.length / 12) === 0) ctx.fillText(`Camera ${n + 1}`, s[4][0], s[4][1] + 16 + 16 * (n % 2));
   });
 }
 const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
