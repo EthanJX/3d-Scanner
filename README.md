@@ -8,11 +8,26 @@ Turns overlapping photos into a solid-looking 3D model, and works out where the 
 
 ## Results
 
-I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_SceauxCastle) and compared the camera movement with [COLMAP](https://colmap.github.io), the standard open-source tool. My target was under 0.5° of rotation error and under 2° of direction error between neighbouring photos.
+### A real courtyard, checked with a laser scanner
 
-### All 11 photos together
+[ETH3D](https://www.eth3d.net) supplies 38 photos of a courtyard, with camera positions its authors lined up with a laser scan. I gave this scanner and [COLMAP](https://colmap.github.io), the standard open-source tool, the same photos and lens settings:
 
-It places all 11 cameras and finds 17,968 3D points, with an average miss of 0.43 px, in about a minute on my Mac. Every pair of neighbouring cameras is within 0.03° of COLMAP's rotation and 0.18° of its direction.
+| Courtyard, 38 photos | This scanner | COLMAP |
+| --- | --- | --- |
+| Photos placed | 38 of 38 | 38 of 38 |
+| Position error, average | 1.26 cm | 0.52 cm |
+| Position error, worst | 6.44 cm | 1.24 cm |
+| Rotation error, average | 0.096° | 0.035° |
+| Rotation error, worst | 0.222° | 0.129° |
+| Time on my Mac (M2) | 17 minutes | 5.5 minutes |
+
+The two farthest cameras are 14 m apart. COLMAP is about 2.5 times more accurate and 3 times faster. Both used photos shrunk to half size, and the times don't include that or the dense step.
+
+### A row of castle photos
+
+I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_SceauxCastle) and compared the camera movement with COLMAP's. My target was under 0.5° of rotation error and under 2° of direction error between neighbouring photos.
+
+With all 11 photos together, it places all 11 cameras and finds 17,968 3D points, with an average miss of 0.43 px, in about a minute on my Mac. Every pair of neighbouring cameras is within 0.03° of COLMAP's rotation and 0.18° of its direction.
 
 ### All the way round an object
 
@@ -57,9 +72,8 @@ With only two photos to work from, nine of the ten pairs meet the target.
 
 ### Limits
 
-- COLMAP is a very good estimate, not the exact truth.
-- The lens settings (zoom and distortion) also come from COLMAP, so the comparison isn't fully independent.
-- Photos alone can't show real size, so only the direction of the camera's movement is compared.
+- For the castle, COLMAP is a very good estimate, not the exact truth. The lens settings (zoom and distortion) also come from COLMAP, so that comparison isn't fully independent.
+- Photos alone can't show real size. The castle test only compares the direction of the camera's movement, and the temple and courtyard tests scale the model to fit the true positions first.
 - Each photo is only matched with the next three and up to six lookalikes, so step sideways a little at a time.
 - Closing the loop fixed up to 8° of drift in my tests. I haven't tried more than that.
 - The dense step needs photos about 5 to 15° apart, and leaves holes in plain, shiny or see-through things. It makes a dense cloud of points, not a closed surface you could 3D print.
@@ -76,6 +90,8 @@ pip install -r requirements.txt
 git clone --depth 1 https://github.com/openMVG/ImageDataset_SceauxCastle data/sceaux
 curl --create-dirs -o data/temple/templeRing.zip https://vision.middlebury.edu/mview/data/data/templeRing.zip
 unzip data/temple/templeRing.zip -d data/temple
+curl --create-dirs -o data/eth3d/courtyard.7z https://www.eth3d.net/data/courtyard_dslr_undistorted.7z
+tar -xf data/eth3d/courtyard.7z -C data/eth3d  # on Linux, use 7z x
 ```
 
 | Command                       | What it does                                                                   |
@@ -84,6 +100,7 @@ unzip data/temple/templeRing.zip -d data/temple
 | `python viewer.py`            | The same, from only the first two photos                                       |
 | `python combine.py`           | Compares the 11-photo model with COLMAP                                        |
 | `python temple.py`            | Tests on Temple Ring. Add `--view` to see it in 3D too, which takes longer     |
+| `python courtyard.py`         | Tests on the courtyard (17 minutes). Add `--colmap` to run COLMAP too, or `--view` to see it in 3D |
 | `python reconstruct.py`       | Prints the errors for the first pair                                           |
 | `python reconstruct.py --all` | Prints the two-photo results table above                                       |
 | `python photos.py`            | Draws the matches in `output/matches.jpg`                                      |
@@ -143,6 +160,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Combine more than two photos
 - [x] Fill in the surfaces
 - [x] Close the loop when walking all the way round
+- [x] Test on a real place against a laser scan and COLMAP
 
 ## Built with
 
@@ -154,4 +172,4 @@ As I take on bigger and more complex hardware projects at the University of Wate
 
 ## Credits
 
-Sceaux Castle photos © 2012 Pierre Moulon. The Temple Ring photos and camera positions are from the Middlebury multi-view stereo dataset (Seitz, Diebel, Scharstein, Curless and Szeliski). Both are downloaded separately and aren't included here.
+Sceaux Castle photos © 2012 Pierre Moulon. The Temple Ring photos and camera positions are from the Middlebury multi-view stereo dataset (Seitz, Diebel, Scharstein, Curless and Szeliski). The courtyard photos and camera positions are from ETH3D (Schöps, Schönberger, Galliani, Sattler, Schindler, Pollefeys and Geiger, CVPR 2017), under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). All are downloaded separately and aren't included here.
