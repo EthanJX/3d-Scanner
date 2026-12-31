@@ -1,4 +1,5 @@
 import io
+import time
 
 import numpy as np
 import pytest
@@ -8,7 +9,8 @@ import website
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr(website, "job", {"started": None, "page": None, "error": None})
     return website.app.test_client()
 
 
@@ -29,6 +31,15 @@ def send(client, *files):
     return client.post("/", data={"photos": [(file, f"{i}.jpg") for i, file in enumerate(files)]})
 
 
+def wait_for_model(client):
+    for _ in range(600):
+        answer = client.get("/model")
+        if b"Building your model" not in answer.data:
+            return answer
+        time.sleep(0.1)
+    raise TimeoutError
+
+
 BLANK = np.full((90, 120, 3), 128, np.uint8)
 
 
@@ -37,16 +48,42 @@ def test_home_page_has_an_upload_form(client):
 
 
 @pytest.mark.parametrize("files, message", [
-    ([picture(BLANK)], b"Choose between 2 and 12"),
+    ([picture(BLANK)], b"Choose between 2 and 40"),
+    ([picture(BLANK) for _ in range(41)], b"Choose between 2 and 40"),
     ([io.BytesIO(b"not a photo"), picture(BLANK)], b"Could not read"),
     ([picture(BLANK), picture(BLANK[:80])], b"same camera"),
     ([picture(BLANK, zoom=24), picture(BLANK, zoom=48)], b"same camera"),
-    ([picture(BLANK), picture(BLANK)], b"Too few matches"),
 ])
 def test_bad_uploads_get_a_clear_message(client, files, message):
     answer = send(client, *files)
     assert answer.status_code == 400
     assert message in answer.data
+
+
+def test_photos_that_do_not_match_get_a_clear_message(client):
+    assert send(client, picture(BLANK), picture(BLANK)).location == "/model"
+    answer = wait_for_model(client)
+    assert answer.status_code == 400
+    assert b"Too few matches" in answer.data
+
+
+def test_a_crash_is_reported_and_the_next_upload_still_works(client, monkeypatch):
+    monkeypatch.setattr(website, "build", lambda *_: 1 / 0)
+    for _ in range(2):
+        assert send(client, picture(BLANK), picture(BLANK)).status_code == 303
+        assert b"Something went wrong" in wait_for_model(client).data
+
+
+def test_only_one_model_at_a_time(client):
+    website.job["started"] = time.monotonic() - 130
+    assert b"2 minutes so far" in client.get("/model").data
+    answer = send(client, picture(BLANK), picture(BLANK))
+    assert answer.status_code == 409
+    assert b"Still building" in answer.data
+
+
+def test_no_model_yet_goes_to_the_upload_form(client):
+    assert client.get("/model").location == "/"
 
 
 def test_zoom_in_the_photo_sets_the_lens(monkeypatch):
@@ -87,6 +124,7 @@ def test_two_views_of_a_scene_come_back_as_a_3d_page(client):
             centre = (int(16 * (f * (x - shift) / z + 399.5)), int(16 * (f * y / z + 299.5)))
             cv2.circle(view, centre, int(16 * f * size / z), colour, -1, cv2.LINE_AA, shift=4)
         files.append(picture(view, kind="PNG"))
-    answer = send(client, *files)
+    assert send(client, *files).status_code == 303
+    answer = wait_for_model(client)
     assert answer.status_code == 200
     assert b"3D points" in answer.data and b"guessed" in answer.data

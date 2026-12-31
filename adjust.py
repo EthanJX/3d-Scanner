@@ -7,6 +7,7 @@ first (6 unknowns each), then work out each point on its own.
 """
 
 import numpy as np
+from scipy.sparse import bsr_array, csr_array
 from scipy.spatial.transform import Rotation
 
 
@@ -28,16 +29,29 @@ def total_cost(errors, seen):
     return np.sum(np.sqrt(1 + (errors**2).sum(axis=1)) - 1)
 
 
-def adjust_all(Rs, ts, X, K, photo, point, x, fixed=0, most_steps=50):
+def adjust_all(Rs, ts, X, K, photo, point, x, fixed=0, most_steps=50, enough=1e-6):
     """Move all the cameras and points to shrink the misses.
 
-    Camera `fixed` stays still. Returns the new Rs, ts and X.
+    Camera `fixed` stays still. It stops once a step improves the total by less
+    than `enough` (1e-6 is a millionth). Returns the new Rs, ts and X.
     """
     M, N = len(Rs), len(X)
     errors, seen = many_errors(Rs, ts, X, K, photo, point, x)
     cost = total_cost(errors, seen)
     if not np.isfinite(cost):
         raise ValueError("every point must be in front of the cameras that saw it")
+
+    # Each of these adds up sightings: by camera, and by point.
+    sightings = np.arange(len(x))
+    per_camera = csr_array((np.ones(len(x)), (photo, sightings)), shape=(M, len(x)))
+    per_point = csr_array((np.ones(len(x)), (point, sightings)), shape=(N, len(x)))
+    # Most points are seen by only a few cameras. So C, the table that links
+    # cameras and points, stores just those blocks, in order of camera.
+    order = np.lexsort((point, photo))
+    starts = np.searchsorted(photo[order], np.arange(M + 1))
+
+    def table(blocks):
+        return bsr_array((blocks[order], point[order], starts), shape=(6 * M, 3 * N))
 
     caution = 1e-3  # small: take bold steps. Big: take short, safe ones.
     for _ in range(most_steps):
@@ -59,15 +73,13 @@ def adjust_all(Rs, ts, X, K, photo, point, x, fixed=0, most_steps=50):
 
         # Add up the equations for each camera (A), each point (B), and the
         # ones that link the two (C).
-        A, B = np.zeros((M, 6, 6)), np.zeros((N, 3, 3))
-        C = np.zeros((N, M, 6, 3))
-        goal_camera, goal_point = np.zeros((M, 6)), np.zeros((N, 3))
-        np.add.at(A, photo, weighted_camera.transpose(0, 2, 1) @ by_camera)
-        np.add.at(B, point, weighted_point.transpose(0, 2, 1) @ by_point)
-        np.add.at(C, (point, photo), weighted_camera.transpose(0, 2, 1) @ by_point)
-        np.add.at(goal_camera, photo, -np.einsum("nki,nk->ni", weighted_camera, errors))
-        np.add.at(goal_point, point, -np.einsum("nki,nk->ni", weighted_point, errors))
-        C[:, fixed] = 0
+        A = (per_camera @ (weighted_camera.transpose(0, 2, 1) @ by_camera).reshape(-1, 36)).reshape(M, 6, 6)
+        B = (per_point @ (weighted_point.transpose(0, 2, 1) @ by_point).reshape(-1, 9)).reshape(N, 3, 3)
+        links = weighted_camera.transpose(0, 2, 1) @ by_point
+        links[photo == fixed] = 0
+        C = table(links)
+        goal_camera = -per_camera @ np.einsum("nki,nk->ni", weighted_camera, errors)
+        goal_point = -per_point @ np.einsum("nki,nk->ni", weighted_point, errors)
 
         while True:
             more = 1 + caution
@@ -75,18 +87,17 @@ def adjust_all(Rs, ts, X, K, photo, point, x, fixed=0, most_steps=50):
             B_inv = np.linalg.inv(B * np.where(np.eye(3), more, 1) + 1e-12 * np.eye(3))
 
             # Remove the points from the cameras' equations, then solve them.
-            links = C.reshape(N, 6 * M, 3)
-            shared = links @ B_inv
-            S = -np.tensordot(shared, links, axes=([0, 2], [0, 2]))
+            shared = table(links @ B_inv[point])
+            S = -(shared @ C.T).toarray()
             for m in range(M):
                 S[6 * m:6 * m + 6, 6 * m:6 * m + 6] += np.eye(6) if m == fixed else A_now[m]
             goal = goal_camera.copy()
             goal[fixed] = 0
-            goal = goal.ravel() - np.einsum("nij,nj->i", shared, goal_point)
+            goal = goal.ravel() - shared @ goal_point.ravel()
             camera_step = np.linalg.solve(S, goal)
 
             # With the cameras known, each point has its own 3 equations.
-            left = goal_point - np.einsum("nij,i->nj", links, camera_step)
+            left = goal_point - (C.T @ camera_step).reshape(N, 3)
             X_new = X + np.einsum("nij,nj->ni", B_inv, left)
             camera_step = camera_step.reshape(M, 6)
             Rs_new = Rotation.from_rotvec(camera_step[:, :3]).as_matrix() @ Rs
@@ -100,7 +111,7 @@ def adjust_all(Rs, ts, X, K, photo, point, x, fixed=0, most_steps=50):
             if caution > 1e8:
                 return Rs, ts, X  # no step helps any more
 
-        done = cost - cost_new < 1e-6 * cost
+        done = cost - cost_new < enough * cost
         Rs, ts, X, errors, seen, cost = Rs_new, ts_new, X_new, errors_new, seen_new, cost_new
         caution = max(caution / 10, 1e-9)
         if done:

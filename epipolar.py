@@ -58,7 +58,8 @@ def eight_point(x1, x2, K, clean=True):
     A = np.column_stack([c * a, c * b, c, d * a, d * b, d, a, b, np.ones(len(a))])
 
     # Solve A e = 0: the last row of Vt goes with the smallest singular value.
-    Vt = np.linalg.svd(A)[2]
+    # U isn't needed, and full_matrices would make it N×N: 4 GB for 24,000 matches.
+    Vt = np.linalg.svd(A, full_matrices=len(A) < 9)[2]
     E = Vt[-1].reshape(3, 3)
 
     # Undo the normalising: p2ᵀ E p1 is the same as x2ᵀ (T2ᵀ E T1) x1.

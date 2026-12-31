@@ -101,26 +101,43 @@ def correct_and_find(photo, K, curve, reach=np.inf):
     return photo, x[measured], descriptors[measured]
 
 
-def two_nearest(d1, d2, block=1000):
+def two_nearest(d1, d2, block=250, across=1000):
     """For each row of d1, find the most similar row of d2.
 
-    Returns its index, its distance, and the distance to the second best.
+    Returns its index, its distance, and the distance to the second best. Also
+    returns the other way round: the most similar row of d1 for each row of d2.
     """
-    index = np.zeros(len(d1), dtype=int)
-    best, second = np.zeros(len(d1)), np.zeros(len(d1))
-    d2_squared = (d2**2).sum(axis=1)
-    # A block at a time, because the full table of distances is several GB.
-    for start in range(0, len(d1), block):
-        a = d1[start:start + block]
-        # |a - b|² = |a|² + |b|² - 2 a·b, for every a against every b.
-        squared = (a**2).sum(axis=1)[:, None] + d2_squared - 2 * a @ d2.T
-        rows = np.arange(len(a))
-        nearest = squared.argmin(axis=1)
-        index[start:start + block] = nearest
-        best[start:start + block] = squared[rows, nearest]
-        squared[rows, nearest] = np.inf  # hide the best to find the second best
-        second[start:start + block] = squared.min(axis=1)
-    return index, np.sqrt(np.maximum(best, 0)), np.sqrt(np.maximum(second, 0))
+    # |a - b|² = |a|² + |b|² - 2 a·b, for every a against every b. Work out
+    # -½ of that, so the nearest is the biggest.
+    half1, half2 = (d1**2).sum(axis=1) / 2, (d2**2).sum(axis=1) / 2
+    index, back = np.zeros(len(d1), dtype=int), np.zeros(len(d2), dtype=int)
+    best, second = np.full((2, len(d1)), -np.inf, dtype=np.float32)
+    back_best = np.full(len(d2), -np.inf, dtype=np.float32)
+    # The full table is several GB. Small tiles of it are quicker, because they
+    # fit in the processor's own memory.
+    for i in range(0, len(d1), block):
+        for j in range(0, len(d2), across):
+            here, there = slice(i, i + block), slice(j, j + across)
+            near = d1[here] @ d2[there].T
+            near -= half2[there]
+            near -= half1[here, None]
+
+            closest = near.max(axis=0)
+            better = np.flatnonzero(closest > back_best[there])
+            back_best[j + better] = closest[better]
+            back[j + better] = i + near[:, better].argmax(axis=0)
+
+            rows = np.arange(len(near))
+            nearest = near.argmax(axis=1)
+            top = near[rows, nearest]
+            near[rows, nearest] = -np.inf  # hide the best to find the second best
+            # The loser of this tile's best and the best so far may be second.
+            loser = np.minimum(top, best[here])
+            second[here] = np.maximum(second[here], np.maximum(loser, near.max(axis=1)))
+            better = np.flatnonzero(top > best[here])
+            best[i + better] = top[better]
+            index[i + better] = j + nearest[better]
+    return index, np.sqrt(np.maximum(-2 * best, 0)), np.sqrt(np.maximum(-2 * second, 0)), back
 
 
 def match_features(d1, d2, ratio=0.8):
@@ -131,8 +148,7 @@ def match_features(d1, d2, ratio=0.8):
       rejects repeated things such as identical windows;
     - mutual: each one is the other's best choice.
     """
-    choice_in_2, best, second = two_nearest(d1, d2)
-    choice_in_1, _, _ = two_nearest(d2, d1)
+    choice_in_2, best, second, choice_in_1 = two_nearest(d1, d2)
     clear = best < ratio * second
     mutual = choice_in_1[choice_in_2] == np.arange(len(d1))
     i1 = np.flatnonzero(clear & mutual)

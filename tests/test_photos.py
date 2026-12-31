@@ -29,10 +29,16 @@ def test_matcher_agrees_with_opencv():
     assert set(zip(i1.tolist(), i2.tolist())) == expected
 
 
-def test_block_size_does_not_change_the_answer():
+def test_two_nearest_agrees_with_checking_every_distance():
     d1, d2 = made_up_descriptors()
-    for small, large in zip(two_nearest(d1, d2, block=70), two_nearest(d1, d2)):
-        np.testing.assert_allclose(small, large, rtol=1e-4)
+    every = np.linalg.norm(d1[:, None].astype(float) - d2, axis=2)
+    best, second = np.sort(every, axis=1)[:, :2].T
+    for block, across in ((250, 1000), (70, 30), (7, 111)):  # tiles mustn't change the answer
+        found = two_nearest(d1, d2, block, across)
+        np.testing.assert_array_equal(found[0], every.argmin(axis=1))
+        np.testing.assert_allclose(found[1], best, rtol=1e-3)
+        np.testing.assert_allclose(found[2], second, rtol=1e-3)
+        np.testing.assert_array_equal(found[3], every.argmin(axis=0))
 
 
 def test_repeated_things_are_not_matched():

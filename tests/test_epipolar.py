@@ -1,3 +1,5 @@
+import tracemalloc
+
 import numpy as np
 import pytest
 
@@ -46,3 +48,13 @@ def test_noisy_E_is_cleaned_up():
     noise = np.random.default_rng(0).normal(0, 0.3, size=(100, 2))
     E = eight_point(project(K, R1, t1, X) + noise, project(K, R2, t2, X), K)
     np.testing.assert_allclose(np.linalg.svd(E)[1], [1, 1, 0], atol=1e-12)
+
+
+def test_many_matches_do_not_need_much_memory():
+    X = make_points(5000)
+    x1, x2 = project(K, R1, t1, X), project(K, R2, t2, X)
+    tracemalloc.start()
+    eight_point(x1, x2, K)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 20e6  # bytes. An N×N table would be 200 MB

@@ -2,13 +2,16 @@
 
     python website.py       # then open http://127.0.0.1:8000
 
-It runs on this computer only, and doesn't keep the photos.
+It runs on this computer only, and doesn't keep the photos. The last model stays
+in memory until the next one, or until you stop the website.
 """
 
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
-from flask import Flask, render_template_string, request
+from flask import Flask, redirect, render_template_string, request
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
@@ -18,13 +21,18 @@ from photos import correct_and_find, my_lens
 from viewer import combined_page
 
 HERE = Path(__file__).parent
-MOST_PHOTOS = 12
+MOST_PHOTOS = 40  # enough to walk all the way round something
+MOST_MB = 500
 MOST_PIXELS = 50_000_000
 LONGEST_SIDE = 4032  # bigger photos are shrunk to this, to keep it quick
 
 register_heif_opener()  # lets Pillow open iPhone HEIC photos
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 150 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = MOST_MB * 1024 * 1024
+
+# A big model takes minutes, which is too long to keep a browser waiting for an
+# answer. So a thread builds it, and the page at /model checks how it's going.
+job = {"started": None, "page": None, "error": None}
 
 
 def read_photo(file):
@@ -72,23 +80,44 @@ def choose_lens(photo, camera):
     return np.array([[f, 0, cx], [0, f, cy], [0, 0, 1]]), curve, reach, source
 
 
-def build(files):
-    """Combine the photos into one model and return its web page."""
+def read_photos(files):
+    """Open the photos and check they go together. Returns them and their camera."""
     files = sorted(files, key=lambda file: file.filename)
     if not 2 <= len(files) <= MOST_PHOTOS:
         raise ValueError(f"Choose between 2 and {MOST_PHOTOS} photos.")
     photos, cameras = zip(*[read_photo(file) for file in files])
     if len(set(cameras)) > 1 or len({photo.shape for photo in photos}) > 1:
         raise ValueError("All the photos need the same camera, the same zoom, and the phone held the same way.")
-    K, curve, reach, source = choose_lens(photos[0], cameras[0])
-    found = [correct_and_find(photo, K, curve, reach) for photo in photos]
-    r = combine([features for _, *features in found], K)
-    return combined_page(r, [photo for photo, *_ in found], K, [["Lens", source]], reach)
+    return list(photos), cameras[0]
 
 
-def upload_page(error=None):
+def build(photos, camera):
+    """Combine the photos into one model and return its web page."""
+    K, curve, reach, source = choose_lens(photos[0], camera)
+    features = []
+    for i, photo in enumerate(photos):  # swap each photo for the corrected one, to save memory
+        photos[i], *found = correct_and_find(photo, K, curve, reach)
+        features.append(found)
+    r = combine(features, K)
+    return combined_page(r, photos, K, [["Lens", source]], reach)
+
+
+def work(photos, camera):
+    """Build the model in the background, and leave the answer in job."""
+    page = error = None
+    try:
+        page = build(photos, camera)
+    except ValueError as problem:
+        error = str(problem)
+    except Exception:
+        app.logger.exception("Could not build the model")
+        error = "Something went wrong. The terminal shows the details."
+    job.update(started=None, page=page, error=error)
+
+
+def upload_page(error=None, minutes=None):
     page = (HERE / "upload_template.html").read_text(encoding="utf-8")
-    return render_template_string(page, error=error, most=MOST_PHOTOS)
+    return render_template_string(page, error=error, minutes=minutes, most=MOST_PHOTOS)
 
 
 @app.get("/")
@@ -98,17 +127,31 @@ def home():
 
 @app.post("/")
 def upload():
+    if job["started"]:
+        return upload_page("Still building the last model. Try again when it's done."), 409
     try:
-        return build([file for file in request.files.getlist("photos") if file.filename])
+        photos, camera = read_photos([file for file in request.files.getlist("photos") if file.filename])
     except ValueError as problem:
         return upload_page(str(problem)), 400
+    job.update(started=time.monotonic(), page=None, error=None)
+    threading.Thread(target=work, args=(photos, camera), daemon=True).start()
+    return redirect("/model", 303)
+
+
+@app.get("/model")
+def model():
+    started = job["started"]
+    if started:
+        return upload_page(minutes=int((time.monotonic() - started) / 60))
+    if job["error"]:
+        return upload_page(job["error"]), 400
+    return job["page"] or redirect("/")
 
 
 @app.errorhandler(413)
 def too_big(_):
-    return upload_page("Those photos are too big. The limit is 150 MB in total."), 413
+    return upload_page(f"Those photos are too big. The limit is {MOST_MB} MB in total."), 413
 
 
 if __name__ == "__main__":
-    # One upload at a time, because each one uses the whole processor.
     app.run(host="127.0.0.1", port=8000, threaded=False)

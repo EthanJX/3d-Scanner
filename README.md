@@ -15,19 +15,19 @@ Turns overlapping photos into a solid-looking 3D model, and works out where the 
 | Courtyard, 38 photos | This scanner | COLMAP |
 | --- | --- | --- |
 | Photos placed | 38 of 38 | 38 of 38 |
-| Position error, average | 1.26 cm | 0.52 cm |
-| Position error, worst | 6.44 cm | 1.24 cm |
-| Rotation error, average | 0.096° | 0.035° |
-| Rotation error, worst | 0.222° | 0.129° |
-| Time on my Mac (M2) | 17 minutes | 5.5 minutes |
+| Position error, average | 1.26 cm | 0.49 cm |
+| Position error, worst | 5.88 cm | 1.29 cm |
+| Rotation error, average | 0.097° | 0.039° |
+| Rotation error, worst | 0.236° | 0.114° |
+| Time on my Mac (M2) | 4.1 minutes | 6.0 minutes |
 
-The two farthest cameras are 14 m apart. COLMAP is about 2.5 times more accurate and 3 times faster. Both used photos shrunk to half size, and the times don't include that or the dense step.
+The two farthest cameras are 14 m apart. COLMAP is about 2.5 times more accurate. The times aren't a like-for-like race: COLMAP matched every pair of photos, without a graphics card, while this scanner only matched the pairs that looked alike. Mine takes 4 to 6 minutes depending on what else the Mac is doing. Both used photos shrunk to half size, and the times don't include that or the dense step.
 
 ### A row of castle photos
 
 I ran it on the [Sceaux Castle photos](https://github.com/openMVG/ImageDataset_SceauxCastle) and compared the camera movement with COLMAP's. My target was under 0.5° of rotation error and under 2° of direction error between neighbouring photos.
 
-With all 11 photos together, it places all 11 cameras and finds 17,968 3D points, with an average miss of 0.43 px, in about a minute on my Mac. Every pair of neighbouring cameras is within 0.03° of COLMAP's rotation and 0.18° of its direction.
+With all 11 photos together, it places all 11 cameras and finds 17,971 3D points, with an average miss of 0.43 px, in about half a minute on my Mac. Every pair of neighbouring cameras is within 0.03° of COLMAP's rotation and 0.18° of its direction.
 
 ### All the way round an object
 
@@ -38,14 +38,14 @@ I tested it on [Temple Ring](https://vision.middlebury.edu/mview/data/): 47 phot
 | Temple Ring | Result |
 | --- | --- |
 | Photos placed | 47 of 47 |
-| Camera position error | 0.9 mm on average, 3.6 mm at worst |
-| Camera rotation error | 0.15° on average, 0.37° at worst |
+| Camera position error | 0.9 mm on average, 3.5 mm at worst |
+| Camera rotation error | 0.14° on average, 0.36° at worst |
 
 To see how much closing the loop matters, I made the lens settings 6% wrong and removed the matches that join the ends. The ends were then 3.1° out. With those matches, they were 0.04° out.
 
 ### Filling in the surfaces
 
-The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 17,968 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
+The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 17,971 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
 
 ### Two photos at a time
 
@@ -75,6 +75,7 @@ With only two photos to work from, nine of the ten pairs meet the target.
 - For the castle, COLMAP is a very good estimate, not the exact truth. The lens settings (zoom and distortion) also come from COLMAP, so that comparison isn't fully independent.
 - Photos alone can't show real size. The castle test only compares the direction of the camera's movement, and the temple and courtyard tests scale the model to fit the true positions first.
 - Each photo is only matched with the next three and up to six lookalikes, so step sideways a little at a time.
+- With a lens setting only 1% wrong, the courtyard's average position error went from 1.3 cm to 6.5 cm, so calibrating the camera matters.
 - Closing the loop fixed up to 8° of drift in my tests. I haven't tried more than that.
 - The dense step needs photos about 5 to 15° apart, and leaves holes in plain, shiny or see-through things. It makes a dense cloud of points, not a closed surface you could 3D print.
 - My own photos have no COLMAP answer to compare with, so they only get an average miss.
@@ -100,7 +101,7 @@ tar -xf data/eth3d/courtyard.7z -C data/eth3d  # on Linux, use 7z x
 | `python viewer.py`            | The same, from only the first two photos                                       |
 | `python combine.py`           | Compares the 11-photo model with COLMAP                                        |
 | `python temple.py`            | Tests on Temple Ring. Add `--view` to see it in 3D too, which takes longer     |
-| `python courtyard.py`         | Tests on the courtyard (17 minutes). Add `--colmap` to run COLMAP too, or `--view` to see it in 3D |
+| `python courtyard.py`         | Tests on the courtyard (4 to 6 minutes). Add `--colmap` to run COLMAP too, or `--view` to see it in 3D |
 | `python reconstruct.py`       | Prints the errors for the first pair                                           |
 | `python reconstruct.py --all` | Prints the two-photo results table above                                       |
 | `python photos.py`            | Draws the matches in `output/matches.jpg`                                      |
@@ -108,7 +109,7 @@ tar -xf data/eth3d/courtyard.7z -C data/eth3d  # on Linux, use 7z x
 
 ### Upload photos on a web page
 
-Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 12 JPG, PNG or HEIC photos. It combines them into one 3D model, which can take a few minutes. It runs only on your computer and doesn't keep the photos. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
+Run `python website.py`, open http://127.0.0.1:8000 and choose 2 to 40 JPG, PNG or HEIC photos. It combines them into one 3D model, which takes from a minute to more than 10, and shows it when it's ready. It runs only on your computer and doesn't keep the photos, and the model is gone once you stop the website. Without a calibrated camera, it estimates the lens from the zoom saved in the photo, which is less accurate.
 
 ### Choose other photos
 
@@ -161,6 +162,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Fill in the surfaces
 - [x] Close the loop when walking all the way round
 - [x] Test on a real place against a laser scan and COLMAP
+- [x] Make it four times faster, from 17 minutes to 4 on the courtyard
 
 ## Built with
 

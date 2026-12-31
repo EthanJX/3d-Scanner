@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>3D Scanner</title>
+{% if minutes is not none %}<meta http-equiv="refresh" content="5">{% endif %}
 <style>
   body { max-width: 480px; margin: 12vh auto; padding: 0 20px; background: #15171a; color: #e8e6e1;
          font: 16px/1.5 system-ui, sans-serif; }
@@ -15,16 +16,21 @@
 </head>
 <body>
 <h1>3D Scanner</h1>
+{% if minutes is not none %}
+<p role="status">Building your model… {{ minutes }} {{ "minute" if minutes == 1 else "minutes" }} so far.</p>
+<p>A few photos take a minute or two, and {{ most }} can take 10 minutes or more. This page shows the model when it's ready. Keep the terminal open and your computer awake.</p>
+{% else %}
 <p>Choose 2 to {{ most }} photos of something that isn't moving. Take a small step sideways between each one, and don't zoom.</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" enctype="multipart/form-data">
+<form action="/" method="post" enctype="multipart/form-data">
   <input type="file" name="photos" aria-label="Photos" accept=".jpg,.jpeg,.png,.heic" multiple required>
   <button>Build 3D model</button>
 </form>
 <script>
   const button = document.querySelector("button");
-  document.querySelector("form").onsubmit = () => { button.disabled = true; button.textContent = "Building… this can take a few minutes"; };
+  document.querySelector("form").onsubmit = () => { button.disabled = true; button.textContent = "Uploading…"; };
   onpageshow = () => { button.disabled = false; button.textContent = "Build 3D model"; };
 </script>
+{% endif %}
 </body>
 </html>

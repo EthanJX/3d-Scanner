@@ -2,9 +2,10 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+import combine as combine_py
 from adjust import adjust_all, many_errors
 from camera import project
-from combine import combine, link_tracks, place_camera, triangulate_many, widest_angle
+from combine import combine, link_tracks, place_camera, step_length, triangulate_many, widest_angle
 from epipolar import pixels_to_rays
 from pose import triangulate
 from reconstruct import direction_error, rotation_error
@@ -124,3 +125,66 @@ def test_combines_photos_and_leaves_out_one_that_does_not_belong():
     assert np.linalg.norm(centres - true_centres, axis=1).max() < 0.05
     for i in range(5):
         assert rotation_error(r["Rs"][i] @ r["Rs"][0].T, Rs[i]) < 0.3
+
+
+def after_a_turn(shared):
+    """Four photos. The last sees 300 new points, which only the third also saw,
+    but just `shared` of the points that the first three have in common."""
+    rng = np.random.default_rng(0)
+    Rs, ts = walk(4)
+    X = make_points(600)
+    looks = rng.uniform(0, 100, (600, 128)).astype(np.float32)
+    start = np.arange(300)
+    see = [start, start, np.arange(600), np.concatenate([start[:shared], np.arange(300, 600)])]
+    features = [(project(K, R, t, X[i]) + rng.normal(0, 0.3, (len(i), 2)),
+                 looks[i] + rng.normal(0, 2, (len(i), 128)).astype(np.float32))
+                for R, t, i in zip(Rs, ts, see)]
+    return features, Rs, ts
+
+
+@pytest.fixture
+def only_neighbours(monkeypatch):
+    monkeypatch.setattr(combine_py, "choose_pairs", lambda f: [(i, i + 1) for i in range(len(f) - 1)])
+
+
+def test_places_a_photo_after_a_big_turn_from_one_strong_match(only_neighbours, monkeypatch):
+    features, Rs, ts = after_a_turn(shared=20)  # fewer than the 30 it normally needs
+    # Start from the first two, so the new points aren't known yet.
+    monkeypatch.setattr(combine_py.Model, "movement", first_pair_first(combine_py.Model.movement))
+    r = combine(features, K)
+    assert r["placed"].all()
+    centres = np.array([-R.T @ t for R, t in zip(r["Rs"], r["ts"])])
+    true_centres = np.array([-R.T @ t for R, t in zip(Rs, ts)])
+    steps, true_steps = (np.linalg.norm(np.diff(c, axis=0), axis=1) for c in (centres, true_centres))
+    np.testing.assert_allclose(steps / steps[0], true_steps / true_steps[0], rtol=0.05)
+    assert rotation_error(r["Rs"][3] @ r["Rs"][0].T, Rs[3]) < 0.3
+
+    monkeypatch.setattr(combine_py.Model, "add_from_one_photo", lambda *_: False)
+    assert combine(features, K)["placed"].tolist() == [True, True, True, False]
+
+
+def first_pair_first(movement):
+    """Make every other pair look too close together to start from."""
+    def changed(model, a, b):
+        R, t, angle = movement(model, a, b)
+        return R, t, angle if (a, b) == (0, 1) else 0.0
+    return changed
+
+
+def test_a_photo_with_too_few_known_points_is_still_left_out(only_neighbours, monkeypatch):
+    monkeypatch.setattr(combine_py.Model, "movement", first_pair_first(combine_py.Model.movement))
+    features, _, _ = after_a_turn(shared=5)
+    assert combine(features, K)["placed"].tolist() == [True, True, True, False]
+
+
+def test_step_length_ignores_wrong_points():
+    rng = np.random.default_rng(0)
+    X = make_points(20)
+    direction = t2 / np.linalg.norm(t2)
+    x = project(K, R2, 1.7 * direction, X)
+    x[:6] = rng.uniform([0, 0], [640, 480], (6, 2))
+    length, agree = step_length(X, x, K, R2, np.zeros(3), direction)
+    assert length == pytest.approx(1.7)
+    assert agree[6:].all() and agree.sum() <= 15
+    x = rng.uniform([0, 0], [640, 480], (20, 2))  # nothing right: hardly any agree
+    assert step_length(X, x, K, R2, np.zeros(3), direction)[1].sum() < 5

@@ -9,7 +9,7 @@ at a time: the 3D points we already have show where each new camera was.
 
 import os
 import sys
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from itertools import combinations
 
 import cv2
@@ -31,7 +31,10 @@ NEIGHBOURS = 3    # match each photo with the next three
 LOOKALIKES = 6    # and with up to six others that seem to show the same things
 LEAST_SHARED = 0.08  # which means at least 8% of its spots look familiar
 FEWEST = 30       # fewer agreeing matches or points than this could be luck
+STRONG = 100      # agreeing matches that make a pair of photos safe to rely on
+FEW = 10          # known points that must agree on how long a step was
 MOST_MISS = 4.0   # pixels, as in bundle.py
+ROUGHLY = 1e-3    # while adding photos, stop fine-tuning when a step gains under 0.1%
 LEAST_ANGLE = 1.5  # degrees between a point's cameras, or its depth is a guess
 
 
@@ -46,11 +49,13 @@ def match_pair(x1, d1, x2, d2, K):
 
 
 def quick_look(some, descriptors):
-    """The share of a few spots that have a clear match in another photo."""
-    if len(some) == 0 or len(descriptors) < 2:
-        return 0.0
-    _, best, second = two_nearest(some, descriptors)
-    return (best < 0.8 * second).mean()
+    """For each photo's few spots, the share with a clear match in another photo."""
+    if len(descriptors) < 2:
+        return np.zeros(len(some))
+    _, best, second, _ = two_nearest(np.vstack(some), descriptors)
+    owner = np.repeat(np.arange(len(some)), [len(s) for s in some])
+    clear = np.bincount(owner, best < 0.8 * second, minlength=len(some))
+    return clear / np.maximum(1, [len(s) for s in some])
 
 
 def choose_pairs(features):
@@ -65,8 +70,9 @@ def choose_pairs(features):
     rng = np.random.default_rng(0)
     some = [d[rng.permutation(len(d))[:500]] for _, d in features]
     pairs = {(a, b) for a, b in combinations(range(count), 2) if b - a <= NEIGHBOURS}
-    for b, (_, descriptors) in enumerate(features):
-        shared = np.array([quick_look(s, descriptors) for s in some])
+    with ThreadPoolExecutor(4) as pool:
+        looks = list(pool.map(lambda photo: quick_look(some, photo[1]), features))
+    for b, shared in enumerate(looks):
         shared[b] = 0
         for a in np.argsort(-shared)[:LOOKALIKES]:
             if shared[a] >= LEAST_SHARED:
@@ -135,13 +141,16 @@ def triangulate_many(Rs, ts, rays, photo, point, count):
 def widest_angle(X, Rs, ts, photo, point):
     """For each point, the widest angle between two cameras' lines to it."""
     centres = -np.einsum("nji,nj->ni", Rs, ts)
-    towards = np.zeros((len(X), len(Rs), 3))
-    seen = np.zeros((len(X), len(Rs)), dtype=bool)
-    seen[point, photo] = True
     lines = centres[photo] - X[point]
-    towards[point, photo] = lines / np.linalg.norm(lines, axis=1, keepdims=True)
-    cosine = towards @ towards.transpose(0, 2, 1)
-    smallest = np.where(seen[:, :, None] & seen[:, None, :], cosine, 1).min(axis=(1, 2))
+    lines /= np.linalg.norm(lines, axis=1, keepdims=True)
+    lines = lines[np.argsort(point, kind="stable")]  # so each point's lines are together
+    count = np.bincount(point, minlength=len(X))
+    starts = np.cumsum(count) - count
+    smallest = np.ones(len(X))  # the cosine, which is smallest for the widest angle
+    for k in np.unique(count[count > 1]):  # all the points that k cameras saw
+        these = np.flatnonzero(count == k)
+        a = lines[starts[these, None] + np.arange(k)]
+        smallest[these] = (a @ a.transpose(0, 2, 1)).min(axis=(1, 2))
     return np.degrees(np.arccos(np.clip(smallest, -1, 1)))
 
 
@@ -191,6 +200,30 @@ def place_camera(X, x, K, R, seed=0):
         step = least_squares(errors, [0, 0, 0, *t], loss="soft_l1", x_scale="jac").x
         R, t = Rotation.from_rotvec(step[:3]).as_matrix() @ R, step[3:]
     return R, t, misses(R, t) < MOST_MISS
+
+
+def step_length(X, x, K, R, t, direction):
+    """How far to go along `direction` from t, so 3D points X land on the pixels x.
+
+    Each point gives its own answer. Keep the one that most points agree with.
+    Returns the length and which points agree.
+    """
+    a, b, _ = pixels_to_rays(x, K).T
+    seen = X @ R.T + t
+    # (seen + length * direction) must point along (a, b, 1), as in place_camera.
+    along = np.column_stack([direction[0] - a * direction[2], direction[1] - b * direction[2]])
+    goal = np.column_stack([a * seen[:, 2] - seen[:, 0], b * seen[:, 2] - seen[:, 1]])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lengths = (along * goal).sum(axis=1) / (along**2).sum(axis=1)
+    best_length, best_agree = 0.0, np.zeros(len(X), dtype=bool)
+    for length in lengths[np.isfinite(lengths) & (lengths > 0)]:
+        moved = t + length * direction
+        with np.errstate(divide="ignore", invalid="ignore"):
+            miss = np.linalg.norm(project(K, R, moved, X) - x, axis=1)
+        agree = (miss < MOST_MISS) & ((X @ R.T + moved)[:, 2] > 0)
+        if agree.sum() > best_agree.sum():
+            best_length, best_agree = length, agree
+    return best_length, best_agree
 
 
 class Model:
@@ -244,7 +277,7 @@ class Model:
         angle = widest_angle(self.X, self.Rs, self.ts, self.photo[good], self.track[good])
         return good & (angle >= LEAST_ANGLE)[self.track]
 
-    def adjust(self):
+    def adjust(self, enough=1e-6):
         """Find the points, fine-tune everything, and repeat once without the bad ones."""
         for _ in range(2):
             use = self.placed[self.photo]
@@ -268,7 +301,7 @@ class Model:
             number = np.cumsum(self.placed) - 1
             Rs, ts, X = adjust_all(self.Rs[cameras], self.ts[cameras], self.X[used], self.K,
                                    number[self.photo[good]], point, self.x[good],
-                                   fixed=number[self.first])
+                                   fixed=number[self.first], enough=enough)
             size = np.linalg.norm(ts[number[self.second]])  # photos can't show the true size
             self.Rs[cameras], self.ts[cameras] = Rs, ts / size
             self.X[:] = np.nan
@@ -283,7 +316,7 @@ class Model:
         sees[self.placed | self.dropped] = 0
         for new in np.argsort(-sees):
             if sees[new] < FEWEST:
-                return False
+                break
             here = (self.photo == new) & known[self.track]
             X, x = self.X[self.track[here]], self.x[here]
             best = None
@@ -300,6 +333,33 @@ class Model:
                     best = R, t, agree
             if best is not None and best[2].sum() >= FEWEST:
                 self.Rs[new], self.ts[new] = best[:2]
+                self.placed[new] = True
+                return True
+        return self.add_from_one_photo(known, sees)
+
+    def add_from_one_photo(self, known, sees):
+        """Place a photo that sees few known points, but matches a placed one well.
+
+        This happens after a big turn. The matches between the two photos give
+        the turn and the direction moved. Only the length of the step is left,
+        and that's one number, so a few known points are enough to find it.
+        """
+        for a, b in sorted(self.matches, key=lambda pair: -self.matches[pair][3].sum()):
+            i1, i2, _, ok = self.matches[a, b]
+            if ok.sum() < STRONG:
+                return False
+            old, new = (a, b) if self.placed[a] else (b, a)
+            if self.placed[new] or not self.placed[old] or self.dropped[new] or sees[new] < FEW:
+                continue
+            R, t, _ = self.movement(a, b)
+            R, t, _, _ = refine(self.pixels[a][i1], self.pixels[b][i2], self.K, R, t, ok)
+            if old == b:  # that was the movement from new to old, so turn it round
+                R, t = R.T, -R.T @ t
+            here = (self.photo == new) & known[self.track]
+            turn, start = R @ self.Rs[old], R @ self.ts[old]
+            length, agree = step_length(self.X[self.track[here]], self.x[here], self.K, turn, start, t)
+            if agree.sum() >= max(FEW, len(agree) / 2):
+                self.Rs[new], self.ts[new] = turn, start + length * t
                 self.placed[new] = True
                 return True
         return False
@@ -324,7 +384,7 @@ def combine(features, K):
     model = Model(features, K, matches)
     model.start()
     while model.add_photo():
-        model.adjust()
+        model.adjust(enough=ROUGHLY)  # the careful ones at the end put this right
     model.choose_matches_again()
     model.adjust()
 
