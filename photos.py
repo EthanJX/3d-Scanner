@@ -21,6 +21,7 @@ HERE = Path(__file__).parent
 PHOTO_DIR = HERE / "data" / "sceaux" / "images"
 COLMAP_FILE = HERE / "reference" / "sceaux_colmap.json"
 MY_PHOTO_DIR = MY_PHOTOS / "object"
+BLURRY = 0.65  # of the usual sharpness. My shaky photos got 0.4 to 0.64, and good sets 0.72 or more
 
 
 def load_photo(name, mine=False):
@@ -65,6 +66,43 @@ def correct_lens(photo, K, curve):
     """Straighten the photo, as if taken by a perfect camera with matrix K."""
     k1, k2, k3 = curve
     return cv2.undistort(photo, K, np.array([k1, k2, 0.0, 0.0, k3]))
+
+
+def sharpness(photo):
+    """How much fine detail a photo has, compared with its coarse detail.
+
+    Comparing the two matters, because a sharp photo of a plain wall has little
+    detail of either kind. A shaky hand blurs mostly in one direction, so this
+    looks in eight directions and returns the worst.
+    """
+    grey = cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY)
+    scale = 1500 / max(grey.shape)
+    grey = cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA).astype(np.float32)
+    detail = []
+    for blur in (1, 4):  # fine, then coarse
+        smooth = cv2.GaussianBlur(grey, (0, 0), blur)
+        across, down = cv2.Sobel(smooth, cv2.CV_32F, 1, 0), cv2.Sobel(smooth, cv2.CV_32F, 0, 1)
+        angles = np.arange(8) * np.pi / 8
+        detail.append([np.mean((across * np.cos(a) + down * np.sin(a)) ** 2) for a in angles])
+    fine, coarse = np.array(detail)
+    return (fine / np.maximum(coarse, 1e-6)).min()
+
+
+def blurry(photos):
+    """Which photos are much blurrier than the rest, as a list of positions.
+
+    It can only compare them with each other, so it can't tell if they all are.
+    """
+    if len(photos) < 4:
+        return []
+    values = np.array([sharpness(photo) for photo in photos])
+    return np.flatnonzero(values < BLURRY * np.median(values)).tolist()
+
+
+def warn_blurry(names, which):
+    """Print the names of the blurry photos, if there are any."""
+    if which:
+        print("These look blurry, so they may be left out: " + ", ".join(names[i] for i in which))
 
 
 def find_features(photo, most=60_000):

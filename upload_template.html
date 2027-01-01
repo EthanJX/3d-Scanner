@@ -11,17 +11,27 @@
   input, button { display: block; width: 100%; box-sizing: border-box; margin: 16px 0; font: inherit; color: inherit; }
   button { padding: 10px; background: #2a5a94; border: 0; border-radius: 6px; cursor: pointer; }
   button:disabled { background: #3a3d42; cursor: wait; }
+  a { color: #8ab8f0; }
   .error { color: #ff9b8a; }
 </style>
 </head>
 <body>
 <h1>3D Scanner</h1>
-{% if minutes is not none %}
+{% macro blurry_warning() %}{% if blurry %}
+<p class="error">These photos look blurry, so they may be left out: {{ blurry }}. If the model has a gap, retake them in brighter light and hold still for each one.</p>
+{% endif %}{% endmacro %}
+{% if ask %}
+<p class="error" role="alert">{{ "This photo looks" if ask == 1 else "These " ~ ask ~ " photos look" }} blurry: {{ blurry }}.</p>
+<p>Blurry photos may be left out, which can leave a gap in the model. It's best to retake them in brighter light, holding still for each one, then upload the whole set again.</p>
+<form action="/proceed" method="post"><button>Proceed anyway</button></form>
+<p><a href="/">Choose different photos</a></p>
+{% elif minutes is not none %}
 <p role="status">Building your model… {{ minutes }} {{ "minute" if minutes == 1 else "minutes" }} so far.</p>
 <p>A few photos take a minute or two, and {{ most }} can take 10 minutes or more. This page shows the model when it's ready. Keep the terminal open and your computer awake.</p>
+{{ blurry_warning() }}
 {% else %}
 <p>Choose 2 to {{ most }} photos of something that isn't moving. Take a small step sideways between each one, and don't zoom.</p>
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{{ blurry_warning() }}{% endif %}
 <form action="/" method="post" enctype="multipart/form-data">
   <input type="file" name="photos" aria-label="Photos" accept=".jpg,.jpeg,.png,.heic" multiple required>
   <button>Build 3D model</button>

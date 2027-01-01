@@ -6,7 +6,7 @@ import pytest
 
 import photos
 from camera import project
-from photos import correct_lens, lens_settings, match_features, two_nearest
+from photos import blurry, correct_lens, lens_settings, match_features, two_nearest
 
 
 def made_up_descriptors():
@@ -92,3 +92,18 @@ def test_unmeasured_edges_of_my_photos_are_ignored(tmp_path, monkeypatch):
     _, x, descriptors = photos.load_and_find("a.png", mine=True)
     assert len(x) == len(descriptors) > 20
     assert np.linalg.norm(x - [200, 150], axis=1).max() < 100
+
+
+def test_finds_blurry_photos_but_not_plain_ones():
+    rng = np.random.default_rng(0)
+    photos = []
+    for i in range(8):
+        noise = rng.normal(size=(600, 800, 3)).astype(np.float32)
+        layers = [cv2.GaussianBlur(noise, (0, 0), s) * s for s in (1, 2, 4, 8, 16)]  # detail of every size
+        strength = 5 if i == 2 else 25  # photo 2 is sharp, but of something plain
+        photos.append(np.clip(128 + strength * sum(layers), 0, 255).astype(np.uint8))
+    assert blurry(photos) == []
+    photos[4] = cv2.blur(photos[4], (12, 1))  # shaken sideways
+    photos[6] = cv2.GaussianBlur(photos[6], (0, 0), 3)  # out of focus
+    assert blurry(photos) == [4, 6]
+    assert blurry(photos[4:7]) == []  # too few to compare

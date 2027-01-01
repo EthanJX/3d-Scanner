@@ -16,8 +16,8 @@ import numpy as np
 from calibrate import list_photos
 from combine import combine
 from dense import fill_in
-from photos import (MY_PHOTO_DIR, PHOTO_DIR, choose_photos, correct_lens, lens_settings,
-                    load_and_find, load_photo, my_lens, photo_parser)
+from photos import (MY_PHOTO_DIR, PHOTO_DIR, blurry, choose_photos, correct_lens, lens_settings,
+                    load_and_find, load_photo, my_lens, photo_parser, warn_blurry)
 from reconstruct import reconstruct
 
 HERE = Path(__file__).parent
@@ -96,8 +96,10 @@ def main():
             raise ValueError("Need at least two photos.")
         K, _ = lens_settings(args.mine)
         found = [load_and_find(name, args.mine) for name in names]
+        photos = [photo for photo, *_ in found]
+        warn_blurry(names, blurry(photos))
         r = combine([features for _, *features in found], K)
-        return save(combined_page(r, [photo for photo, *_ in found], K, [],
+        return save(combined_page(r, photos, K, [],
                                   my_lens()["reach"] if args.mine else np.inf))
 
     names = choose_photos(parser, args)

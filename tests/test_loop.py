@@ -47,6 +47,7 @@ def ends_apart(r, Rs):
 def test_looks_find_the_way_back_to_the_start(ring):
     pairs = combine.choose_pairs(ring[0])
     assert (0, COUNT - 1) in pairs and (1, COUNT - 1) in pairs
+    assert all((i, i + 5) in pairs for i in range(COUNT - 5))  # so 4 in a row can be blurry
     assert (0, COUNT // 2) not in pairs  # opposite sides share nothing
 
 

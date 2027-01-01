@@ -10,7 +10,7 @@ import website
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(website, "job", {"started": None, "page": None, "error": None})
+    monkeypatch.setattr(website, "job", {"started": None, "page": None, "error": None, "blurry": "", "asking": None})
     return website.app.test_client()
 
 
@@ -80,6 +80,34 @@ def test_only_one_model_at_a_time(client):
     answer = send(client, picture(BLANK), picture(BLANK))
     assert answer.status_code == 409
     assert b"Still building" in answer.data
+
+
+def test_blurry_photos_wait_until_you_say_to_proceed(client, monkeypatch):
+    built = []
+    monkeypatch.setattr(website, "blurry", lambda photos: [0, 2])
+    monkeypatch.setattr(website, "build", lambda photos, camera, names: built.append((len(photos), names)) or "the model")
+    files = [(picture(BLANK), name) for name in ("a.jpg", "b.jpg", "<b>c.jpg", "d.jpg")]
+    page = client.post("/", data={"photos": files}).data
+    # In order of name, and a file name can't add anything to the page itself.
+    assert b"These 2 photos look blurry: &lt;b&gt;c, b." in page
+    assert b"Proceed anyway" in page
+    assert not built and client.get("/model").location == "/"
+
+    assert client.post("/proceed").location == "/model"
+    assert wait_for_model(client).data == b"the model"
+    assert built == [(4, "<b>c, b")]
+    assert client.post("/proceed").location == "/"  # nothing left to proceed with
+    assert len(built) == 1
+
+
+def test_new_photos_replace_the_ones_that_were_waiting(client, monkeypatch):
+    monkeypatch.setattr(website, "build", lambda photos, camera, names: f"{len(photos)} photos")
+    monkeypatch.setattr(website, "blurry", lambda photos: [0])
+    assert b"This photo looks blurry: 0." in send(client, *[picture(BLANK) for _ in range(4)]).data
+    monkeypatch.setattr(website, "blurry", lambda photos: [])
+    assert send(client, picture(BLANK), picture(BLANK)).status_code == 303
+    assert wait_for_model(client).data == b"2 photos"
+    assert client.post("/proceed").location == "/"
 
 
 def test_no_model_yet_goes_to_the_upload_form(client):

@@ -22,12 +22,13 @@ from bundle import average_miss, refine
 from calibrate import list_photos
 from camera import project
 from epipolar import essential, pixels_to_rays
-from photos import MY_PHOTO_DIR, PHOTO_DIR, lens_settings, load_and_find, match_features, two_nearest
+from photos import (MY_PHOTO_DIR, PHOTO_DIR, blurry, lens_settings, load_and_find, match_features,
+                    two_nearest, warn_blurry)
 from pose import recover_pose
 from ransac import line_distances, ransac
 from reconstruct import colmap_movement, direction_error, rotation_error, typical_angle
 
-NEIGHBOURS = 3    # match each photo with the next three
+NEIGHBOURS = 5    # match each photo with the next five, so a blurry one can be skipped
 LOOKALIKES = 6    # and with up to six others that seem to show the same things
 LEAST_SHARED = 0.08  # which means at least 8% of its spots look familiar
 FEWEST = 30       # fewer agreeing matches or points than this could be luck
@@ -65,11 +66,15 @@ def choose_pairs(features):
     from each photo in all the others, and pick the photos where the most turn
     up. This finds the way back to the start after walking all the way round,
     and it doesn't matter what order the photos are in.
+
+    Photos taken one after another are always matched, even if few spots turn
+    up. The last few count as next to the first few, in case it was a circle.
     """
     count = len(features)
     rng = np.random.default_rng(0)
     some = [d[rng.permutation(len(d))[:500]] for _, d in features]
-    pairs = {(a, b) for a, b in combinations(range(count), 2) if b - a <= NEIGHBOURS}
+    pairs = {(a, b) for a, b in combinations(range(count), 2)
+             if min(b - a, count - (b - a)) <= NEIGHBOURS}
     with ThreadPoolExecutor(4) as pool:
         looks = list(pool.map(lambda photo: quick_look(some, photo[1]), features))
     for b, shared in enumerate(looks):
@@ -403,7 +408,9 @@ def main():
     if len(names) < 2:
         raise ValueError("Need at least two photos.")
     K, _ = lens_settings(mine)
-    r = combine([load_and_find(name, mine)[1:] for name in names], K)
+    found = [load_and_find(name, mine) for name in names]
+    warn_blurry(names, blurry([photo for photo, *_ in found]))
+    r = combine([features for _, *features in found], K)
     print(f"{r['placed'].sum()} of {len(names)} photos, {len(r['X'])} 3D points, "
           f"average miss {r['miss']:.2f} pixels")
     for name in np.array(names)[~r["placed"]]:

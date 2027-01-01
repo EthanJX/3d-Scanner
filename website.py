@@ -17,7 +17,7 @@ from pillow_heif import register_heif_opener
 
 from calibrate import LENS_FILE, MY_PHOTOS, list_photos
 from combine import combine
-from photos import correct_and_find, my_lens
+from photos import blurry, correct_and_find, my_lens
 from viewer import combined_page
 
 HERE = Path(__file__).parent
@@ -32,7 +32,8 @@ app.config["MAX_CONTENT_LENGTH"] = MOST_MB * 1024 * 1024
 
 # A big model takes minutes, which is too long to keep a browser waiting for an
 # answer. So a thread builds it, and the page at /model checks how it's going.
-job = {"started": None, "page": None, "error": None}
+# Photos that look blurry wait in "asking" until you say to proceed.
+job = {"started": None, "page": None, "error": None, "blurry": "", "asking": None}
 
 
 def read_photo(file):
@@ -81,17 +82,20 @@ def choose_lens(photo, camera):
 
 
 def read_photos(files):
-    """Open the photos and check they go together. Returns them and their camera."""
+    """Open the photos and check they go together.
+
+    Returns them, their camera, and a list of the names of any blurry ones.
+    """
     files = sorted(files, key=lambda file: file.filename)
     if not 2 <= len(files) <= MOST_PHOTOS:
         raise ValueError(f"Choose between 2 and {MOST_PHOTOS} photos.")
     photos, cameras = zip(*[read_photo(file) for file in files])
     if len(set(cameras)) > 1 or len({photo.shape for photo in photos}) > 1:
         raise ValueError("All the photos need the same camera, the same zoom, and the phone held the same way.")
-    return list(photos), cameras[0]
+    return list(photos), cameras[0], [Path(files[i].filename).stem for i in blurry(photos)]
 
 
-def build(photos, camera):
+def build(photos, camera, blurry_names=""):
     """Combine the photos into one model and return its web page."""
     K, curve, reach, source = choose_lens(photos[0], camera)
     features = []
@@ -99,14 +103,15 @@ def build(photos, camera):
         photos[i], *found = correct_and_find(photo, K, curve, reach)
         features.append(found)
     r = combine(features, K)
-    return combined_page(r, photos, K, [["Lens", source]], reach)
+    numbers = [["Lens", source]] + ([["Look blurry", blurry_names]] if blurry_names else [])
+    return combined_page(r, photos, K, numbers, reach)
 
 
-def work(photos, camera):
+def work(photos, camera, blurry_names):
     """Build the model in the background, and leave the answer in job."""
     page = error = None
     try:
-        page = build(photos, camera)
+        page = build(photos, camera, blurry_names)
     except ValueError as problem:
         error = str(problem)
     except Exception:
@@ -115,9 +120,17 @@ def work(photos, camera):
     job.update(started=None, page=page, error=error)
 
 
-def upload_page(error=None, minutes=None):
+def start(photos, camera, blurry_names):
+    """Start building, and send the browser to the page that waits for it."""
+    job.update(started=time.monotonic(), page=None, error=None, blurry=blurry_names, asking=None)
+    threading.Thread(target=work, args=(photos, camera, blurry_names), daemon=True).start()
+    return redirect("/model", 303)
+
+
+def upload_page(error=None, minutes=None, blurry_names="", ask=0):
     page = (HERE / "upload_template.html").read_text(encoding="utf-8")
-    return render_template_string(page, error=error, minutes=minutes, most=MOST_PHOTOS)
+    return render_template_string(page, error=error, minutes=minutes, most=MOST_PHOTOS,
+                                  blurry=blurry_names, ask=ask)
 
 
 @app.get("/")
@@ -130,21 +143,32 @@ def upload():
     if job["started"]:
         return upload_page("Still building the last model. Try again when it's done."), 409
     try:
-        photos, camera = read_photos([file for file in request.files.getlist("photos") if file.filename])
+        photos, camera, blurry_names = read_photos([file for file in request.files.getlist("photos") if file.filename])
     except ValueError as problem:
         return upload_page(str(problem)), 400
-    job.update(started=time.monotonic(), page=None, error=None)
-    threading.Thread(target=work, args=(photos, camera), daemon=True).start()
-    return redirect("/model", 303)
+    if blurry_names:
+        job["asking"] = photos, camera, ", ".join(blurry_names)
+        return upload_page(blurry_names=", ".join(blurry_names), ask=len(blurry_names))
+    return start(photos, camera, "")
+
+
+@app.post("/proceed")
+def proceed():
+    """Build with the blurry photos after all."""
+    if job["started"]:
+        return redirect("/model", 303)  # the button was pressed twice
+    if not job["asking"]:
+        return redirect("/", 303)
+    return start(*job["asking"])
 
 
 @app.get("/model")
 def model():
     started = job["started"]
     if started:
-        return upload_page(minutes=int((time.monotonic() - started) / 60))
+        return upload_page(minutes=int((time.monotonic() - started) / 60), blurry_names=job["blurry"])
     if job["error"]:
-        return upload_page(job["error"]), 400
+        return upload_page(job["error"], blurry_names=job["blurry"]), 400
     return job["page"] or redirect("/")
 
 
