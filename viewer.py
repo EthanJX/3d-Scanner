@@ -16,6 +16,7 @@ import numpy as np
 from calibrate import list_photos
 from combine import combine
 from dense import fill_in
+from item import find_item
 from photos import (MY_PHOTO_DIR, PHOTO_DIR, blurry, choose_photos, correct_lens, lens_settings,
                     load_and_find, load_photo, my_lens, photo_parser, warn_blurry)
 from reconstruct import reconstruct
@@ -36,16 +37,18 @@ def camera_outline(K, R, t, width, height, depth=0.25):
     return (in_camera - t) @ R  # undo R @ x + t
 
 
-def make_page(X, colours, cameras, numbers, gap=0):
+def make_page(X, colours, cameras, numbers, gap=0, item=0):
     """Put the data into the web page. Returns the finished HTML.
 
     gap is how far apart neighbouring points are, if they cover surfaces. The
-    page then draws them big enough to touch.
+    page then draws them big enough to touch. If item isn't 0, that many points at
+    the start are the item, and the page can hide the rest.
     """
     data = json.dumps({
         "points": base64.b64encode(X.astype("<f4").tobytes()).decode(),
         "colours": base64.b64encode(colours.astype(np.uint8).tobytes()).decode(),
         "gap": float(gap),
+        "item": int(item),
         "cameras": [np.round(camera, 4).tolist() for camera in cameras],
         "stats": numbers,
     })
@@ -76,7 +79,12 @@ def combined_page(r, photos, K, numbers, reach=np.inf):
     numbers = numbers + [["Photos used", f"{len(order)} of {len(photos)}"],
                          ["3D points", f"{len(X):,}"],
                          ["Average miss", f"{r['miss']:.2f} pixels"]]
-    return make_page(X, colours, cameras, numbers, gap)
+    item = find_item(X, r["Rs"][order], r["ts"][order])
+    if item is None:
+        return make_page(X, colours, cameras, numbers, gap)
+    numbers.insert(-1, ["On the item", f"{item.sum():,}"])
+    item_first = np.argsort(~item, kind="stable")
+    return make_page(X[item_first], colours[item_first], cameras, numbers, gap, item.sum())
 
 
 def save(page):

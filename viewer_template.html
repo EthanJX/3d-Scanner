@@ -25,7 +25,7 @@
 <canvas id="cloud"></canvas>
 <canvas id="lines" aria-label="Rotatable 3D point cloud"></canvas>
 <aside><dl></dl><p>Drag to turn, scroll to zoom, double-click to reset.</p>
-<button id="front">Front</button><button id="scene">Whole scene</button></aside>
+<button id="front">Front</button><button id="scene">Whole scene</button><button id="item" hidden></button></aside>
 <script>
 const data = __DATA__;
 const canvas = document.querySelector("#lines"), ctx = canvas.getContext("2d");
@@ -49,7 +49,17 @@ const home = { centre: castle, yaw: 0, pitch: 0, distance: Math.hypot(...castle)
 const cameras = [0, 1, 2].map(i => data.cameras.reduce((sum, c) => sum + c[0][i], 0) / data.cameras.length);
 const wholeScene = { centre: castle.map((v, i) => (v + cameras[i]) / 2),
                      yaw: 0.7, pitch: 0.6, distance: home.distance * 1.15 };
-let view = { ...home }, queued = false;
+// The item's points come first, so drawing only those hides the floor and the rest.
+const itemButton = document.querySelector("#item"), itemHome = { ...home };
+let onlyItem = data.item > 0;
+if (onlyItem) {
+  const few = Math.min(data.item, 20000), on = Array.from({ length: few }, (_, i) => 3 * Math.floor(i * data.item / few));
+  itemHome.centre = [0, 1, 2].map(i => median(on.map(p => points[p + i])));
+  const sizes = on.map(p => Math.hypot(...itemHome.centre.map((v, i) => points[p + i] - v))).sort((p, q) => p - q);
+  itemHome.distance = 3 * sizes[Math.floor(0.98 * few)];
+}
+const front = () => onlyItem ? itemHome : home;
+let view = { ...front() }, queued = false;
 
 // The graphics card draws the points: this small program runs for each one.
 const cloud = document.querySelector("#cloud"), gl = cloud.getContext("webgl");
@@ -94,7 +104,7 @@ function drawPoints(w, h, f, near, ratio) {
   gl.set("yaw", Math.cos(view.yaw), Math.sin(view.yaw)); gl.set("pitch", Math.cos(view.pitch), Math.sin(view.pitch));
   gl.set("lens", 2 * f / w, 2 * f / h);
   gl.set("gap", data.gap ? 1.7 * f * data.gap : 3.5 * home.distance);
-  gl.drawArrays(gl.POINTS, 0, count);
+  gl.drawArrays(gl.POINTS, 0, onlyItem ? data.item : count);
 }
 
 function toView([x, y, z]) {
@@ -120,7 +130,7 @@ function draw() {
   if (gl) drawPoints(w, h, f, near, ratio);
 
   ctx.lineWidth = 1.5; ctx.font = "13px system-ui, sans-serif";
-  data.cameras.forEach((camera, n) => {
+  if (!onlyItem) data.cameras.forEach((camera, n) => {
     const c = camera.map(toView);
     if (c.some(p => p[2] <= near)) return;
     const s = c.map(screen);
@@ -149,9 +159,16 @@ canvas.addEventListener("wheel", e => {
   redraw();
 }, { passive: false });
 const show = target => { view = { ...target }; redraw(); };
-canvas.addEventListener("dblclick", () => show(home));
-document.querySelector("#front").addEventListener("click", () => show(home));
-document.querySelector("#scene").addEventListener("click", () => show(wholeScene));
+const showItem = only => {
+  onlyItem = only;
+  itemButton.textContent = only ? "Show everything" : "Only the item";
+};
+itemButton.hidden = !data.item;
+showItem(onlyItem);
+itemButton.addEventListener("click", () => { showItem(!onlyItem); show(front()); });
+canvas.addEventListener("dblclick", () => show(front()));
+document.querySelector("#front").addEventListener("click", () => show(front()));
+document.querySelector("#scene").addEventListener("click", () => { showItem(false); show(wholeScene); });
 addEventListener("resize", redraw);
 draw();
 </script>

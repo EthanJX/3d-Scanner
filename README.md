@@ -47,6 +47,19 @@ To see how much closing the loop matters, I made the lens settings 6% wrong and 
 
 The matched points alone leave gaps, so a dense step then finds a depth for nearly every pixel. The castle goes from 18,223 points to about 1 million. Where a matched point gives a depth to compare with, 97 to 98% of them get one in the three photos I checked, and it's within 1% about 99% of the time. Matched points sit on detailed spots, so expect worse on plain surfaces.
 
+### Cutting away the floor
+
+If the photos go round one item, the model page opens with only that item, and a button brings everything else back. The program finds the spot every photo looks at, finds the floor or table there with RANSAC, and keeps what stands on it.
+
+I looked at the result on each set of photos I have:
+
+| Photos | What it did |
+| --- | --- |
+| My shoes on a wooden floor | Kept both shoes, with a few scraps of floor at the edges. Lost the ends of the laces lying on the floor |
+| Temple Ring | Cut away the table it stands on |
+| My telescope on the ground | Kept the tripod legs, which were the main parts the dense step had captured |
+| Castle and courtyard | Left whole, because there's no single item |
+
 ### Two photos at a time
 
 With only two photos to work from, nine of the ten pairs meet the target.
@@ -79,6 +92,7 @@ With only two photos to work from, nine of the ten pairs meet the target.
 - With a lens setting only 1% wrong, the courtyard's average position error went from 1.3 cm to 6.5 cm, so calibrating the camera matters.
 - Closing the loop fixed up to 8° of drift in my tests. I haven't tried more than that.
 - The dense step needs photos about 5 to 15° apart, and leaves holes in plain, shiny or see-through things. It makes a dense cloud of points, not a closed surface you could 3D print.
+- Cutting away the floor needs a flat floor or table that shows on most sides of the item. It also cuts anything lower than about 3% of the distance to the camera, which is 1.5 cm from half a metre away.
 - My own photos have no COLMAP answer to compare with, so they only get an average miss.
 
 ## Run it
@@ -139,7 +153,8 @@ I calibrated my phone's main camera with 14 photos of the board, and the corners
 | 7. Link matches across many photos and add cameras one at a time  | `combine.py`     |
 | 8. Fine-tune all the cameras and points together                  | `adjust.py`      |
 | 9. Find a depth for nearly every pixel                            | `dense.py`       |
-| 10. Show the result in a browser (WebGL)                          | `viewer.py`      |
+| 10. Cut away the floor around an item                             | `item.py`        |
+| 11. Show the result in a browser (WebGL)                          | `viewer.py`      |
 | For your own photos: work out the lens settings (OpenCV)          | `calibrate.py`   |
 | Upload page (Flask)                                               | `website.py`     |
 
@@ -165,6 +180,7 @@ The matching and geometry are written in this project instead of calling OpenCV'
 - [x] Test on a real place against a laser scan and COLMAP
 - [x] Make it three times faster, from 17 minutes to 5 on the courtyard
 - [x] Skip over blurry photos, and warn about them
+- [x] Cut away the floor to leave only the item
 
 ## Built with
 
